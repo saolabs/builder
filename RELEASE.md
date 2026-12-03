@@ -1,3 +1,14 @@
+# Saola Builder v1.9.0
+
+Themes can be built from descriptor views, and the installed-theme layout changes. **Theme packages built with 1.8 or earlier must be rebuilt**, and need `saola/core` 2.14 to install.
+
+- `compiler.viewFormat` (`"class"` by default, or `"descriptor"`) in `sao.config.json` is passed to `saola/compiler` 3.11 as `--view-format`. An unknown value is a configuration error. A theme with descriptor views and no `src/app/` gets a `main.js` of the form `export default { name, views: registry }` with no `import` at all (not even `defineBundle`); a theme with `src/app/` still imports `defineBundle` for its providers and services. `theme.json` records `viewFormat`. Older compilers ignore the option and keep emitting class views.
+- **Theme namespace** is now `{context}.themes.{slug}` (`web.themes.aurora`) instead of `{context}.{slug}`. `theme.json` `namespace` carries it and `saola:theme:install` rejects packages built for the old namespace. The `views`/`blade` keys in a theme's `sao.config.json` must use the new namespace.
+- **Theme assets** are served from `static/saola/{context}/themes/{slug}/` instead of `static/saola/themes/{context}/{slug}/`; the generated `assetPrefix` follows.
+- The Vite plugin no longer lets Vite empty the output directory. It removes everything in it except `themes/` at the start of a build (only when the directory is inside the project), for every app, not only context packages. Before, a build of the app deleted the installed themes under `static/saola/{context}/themes/`.
+
+Validation: 58 builder tests, including checks for `viewFormat`, the descriptor `main.js` and `theme.json`; real builds of the `aurora` and `demo` themes in `saola/`; an app build in `saola/` that keeps the installed themes.
+
 # Saola Builder v1.8.1
 
 Contexts sharing an output root (`_views`) no longer block each other's builds: when a shared view changes, the first context rewrites it and the next one used to fail with "Generated file was customized or is unowned" because its own ledger still held the old hash. A file that already holds exactly the content about to be written is now accepted; a real hand edit still fails the build.
