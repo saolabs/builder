@@ -140,6 +140,19 @@ class Compiler {
     }
 
     /**
+     * Dạng JS của view: `class` (mặc định, import `@saolabs/client` + extends) hay `descriptor`
+     * (object thuần, không import — runtime truyền App lúc chạy; cần client có ViewDescriptor).
+     * `compiler.viewFormat` trong sao.config.json. Giá trị lạ là lỗi cấu hình, không rơi im lặng về `class`.
+     */
+    viewFormat() {
+        const value = this.compilerOptions?.viewFormat ?? 'class';
+        if (value !== 'class' && value !== 'descriptor') {
+            throw new Error(`compiler.viewFormat phải là "class" hoặc "descriptor", nhận: ${JSON.stringify(value)}`);
+        }
+        return value;
+    }
+
+    /**
      * Có bảo compiler phát "dòng gộp" cho `@foreach` không (saola/compiler ≥ 3.8).
      *
      * Output đó gọi `this.__fused(...)`, chỉ có từ `@saolabs/client` 1.10 — client
@@ -356,9 +369,9 @@ class Compiler {
         // Theme có kho asset riêng: `asset('logo.svg')` trong theme mà dùng prefix
         // của context sẽ trỏ vào assets của APP — hoặc 404, hoặc tệ hơn là hiện
         // đúng file của app mà không ai nhận ra. Xem EXTENSION_ARCHITECTURE §8.5.5.
-        // Gói theme: `themes/{context}/{slug}` — NGOÀI `{public}/{ctx}/` vì Vite
-        // emptyOutDir xoá sạch thư mục đó mỗi lần build app. Khớp
-        // `ThemeService::publicBase()` và đích symlink của `saola:theme:install`.
+        // Gói theme: `{context}/themes/{slug}` — con của `{public}/{ctx}/`; vite-plugin giữ
+        // `themes/` khi dọn outDir. Khớp `ThemeService::publicBase()` và đích symlink của
+        // `saola:theme:install`.
         const themeMatch = /^themes\.([A-Za-z0-9_-]+)/.exec(namespace);
         let assetScope = contextName;
         if (ContextPackages.source(contextConfig)?.kind === 'standalone') {
@@ -366,13 +379,13 @@ class Compiler {
         } else if (ContextPackages.source(contextConfig)?.kind === 'theme') {
             assetScope = `${contextName}/themes/${ContextPackages.source(contextConfig).selectedTheme}`;
         } else if (this.themeConfig && this.themeConfig.slug) {
-            assetScope = `themes/${this.themeConfig.context || 'web'}/${this.themeConfig.slug}`;
+            assetScope = `${this.themeConfig.context || 'web'}/themes/${this.themeConfig.slug}`;
         } else if (namespace.startsWith(contextName + '.themes.') && namespace.endsWith('.views')) {
             assetScope = `${contextName}/themes/${namespace.slice((contextName + '.themes.').length, -'.views'.length)}`;
         } else if (namespace.startsWith(contextName + '.')) {
             assetScope = `${contextName}/themes/${namespace.slice(contextName.length + 1)}`;
         } else if (themeMatch) {
-            assetScope = `themes/${themeMatch[1]}`;
+            assetScope = `${contextName}/themes/${themeMatch[1]}`;
         }
         const assetPrefix = `${publicUrlBase.replace(/\/?$/, '')}/${assetScope}/assets/`;
         const sharedAppDir = String(paths.sharedApp || '_app');
@@ -418,6 +431,7 @@ class Compiler {
             lang: isTypeScript ? 'ts' : 'js',
             idMode: this.compilerOptions?.idMode || 'terse',
             fuseRows: this.fuseRowsEnabled(),
+            viewFormat: this.viewFormat(),
             assetPrefix,
             clientHelpers
         });
@@ -958,7 +972,7 @@ class Compiler {
             const optionNames = {
                 viewPath: 'view-path', functionName: 'fn', factoryName: 'factory',
                 namespace: 'namespace', emit: 'emit', lang: 'lang',
-                idMode: 'id-mode', assetPrefix: 'asset-prefix', fuseRows: 'fuse-rows',
+                idMode: 'id-mode', assetPrefix: 'asset-prefix', fuseRows: 'fuse-rows', viewFormat: 'view-format',
                 clientHelpers: 'client-helpers'
             };
             for (const [key, cliName] of Object.entries(optionNames)) {
@@ -1636,8 +1650,11 @@ export { container as App, registry };
         const saoView = ConfigManager.resolveAppPath(projectRoot, paths, '');
         const hasApp = fs.existsSync(path.join(saoView, 'app', 'bootstrap.ts'));
 
+        // Theme chỉ có view dạng mô tả thì `defineBundle` (hàm identity) là import thừa: bỏ để main.js
+        // KHÔNG còn chạm `@saolabs/client` — không có gì để bundler nhân đôi (EXTENSION §6.8).
+        const plain = this.viewFormat() === 'descriptor' && !hasApp;
         const imports = [
-            `import { defineBundle } from '@saolabs/client';`,
+            ...(plain ? [] : [`import { defineBundle } from '@saolabs/client';`]),
             `import registry from '${registryImport}';`,
         ];
         if (hasApp) imports.push(`import themeApp from '@theme/app/bootstrap';`);
@@ -1654,13 +1671,13 @@ ${imports.join('\n')}
 // View thì ĐÈ view cùng khoá của app; provider/service thì CỘNG THÊM.
 // Theme không được gỡ provider của app — đó là đường để một theme vô hiệu hoá
 // hạ tầng của chính ứng dụng.
-export default defineBundle({
+export default ${plain ? '' : 'defineBundle('}{
     name: 'theme:${slug}',
     views: registry,
 ${hasApp ? `    providers: themeApp?.providers ?? [],
     services: themeApp?.services ?? {},
     helpers: themeApp?.helpers ?? {},
-` : ''}});
+` : ''}}${plain ? '' : ')'};
 `;
 
         this.ensureDir(path.dirname(entryPath));
@@ -1685,9 +1702,11 @@ ${hasApp ? `    providers: themeApp?.providers ?? [],
             version: t.version || '0.0.0',
             context: t.context || 'web',
             // Namespace view mà Blade của gói tham chiếu — `saola:theme:install` đối chiếu.
-            namespace: `${t.context || 'web'}.${t.slug || ''}`,
+            namespace: `${t.context || 'web'}.themes.${t.slug || ''}`,
             contract: Compiler.OUTPUT_CONTRACT,
             idMode: this.compilerOptions?.idMode || 'terse',
+            // `descriptor`: main.js không import runtime → installer không đòi `import … from '@saolabs/client'`.
+            viewFormat: this.viewFormat(),
             builder: this.readPackageVersion(path.join(__dirname, '..')),
             runtime: this.readPackageVersion(path.join(projectRoot, 'node_modules', '@saolabs', 'client')),
             revision: this.createBuildRevision({ theme: t, generatedAt }),
