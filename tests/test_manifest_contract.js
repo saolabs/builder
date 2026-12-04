@@ -92,6 +92,25 @@ try {
         const legacy = fs.readFileSync(path.join(entryRoot, '.build', 'js', 'main.js'), 'utf8');
         check('entry theme class vẫn dùng defineBundle', legacy.includes("import { defineBundle } from '@saolabs/client'"));
     }
+
+    // lang của theme: đóng gói vào dist/lang, key phải nằm dưới context, thiếu thư mục thì dọn bản cũ
+    {
+        const l = new Compiler();
+        const langRoot = path.join(root, 'lang-theme');
+        l.themeConfig = { slug: 'x', context: 'web', dist: 'dist' };
+        fs.mkdirSync(path.join(langRoot, 'lang', 'vi'), { recursive: true });
+        fs.writeFileSync(path.join(langRoot, 'lang', 'vi', 'theme.json'), '{"web":{"hero":"Chào"}}');
+        fs.writeFileSync(path.join(langRoot, 'lang', 'vi', 'notes.txt'), 'bỏ qua');
+        const dist = path.join(langRoot, 'dist');
+        check('packThemeLang chép json', l.packThemeLang(langRoot, dist, 'web') === 1
+            && fs.readFileSync(path.join(dist, 'lang', 'vi', 'theme.json'), 'utf8').includes('Chào'));
+        check('packThemeLang bỏ tệp không phải json', !fs.existsSync(path.join(dist, 'lang', 'vi', 'notes.txt')));
+        fs.writeFileSync(path.join(langRoot, 'lang', 'vi', 'theme.json'), '{"admin":{"x":"y"}}');
+        let bad = false; try { l.packThemeLang(langRoot, dist, 'web'); } catch (e) { bad = /web\./.test(e.message); }
+        check('key ngoài context bị từ chối', bad);
+        fs.rmSync(path.join(langRoot, 'lang'), { recursive: true });
+        check('không có thư mục lang thì dọn dist/lang cũ', l.packThemeLang(langRoot, dist, 'web') === 0 && !fs.existsSync(path.join(dist, 'lang')));
+    }
 } finally {
     fs.rmSync(root, { recursive: true, force: true });
 }

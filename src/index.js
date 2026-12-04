@@ -1714,6 +1714,7 @@ ${hasApp ? `    providers: themeApp?.providers ?? [],
         };
 
         const distBase = path.resolve(projectRoot, t.dist || 'dist');
+        this.packThemeLang(projectRoot, distBase, manifest.context);
         try {
             this.ensureDir(distBase);
             fs.writeFileSync(path.join(distBase, 'theme.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
@@ -1721,6 +1722,38 @@ ${hasApp ? `    providers: themeApp?.providers ?? [],
         } catch (e) {
             console.warn(`   ⚠️  Không ghi được theme.json: ${e.message}`);
         }
+    }
+
+    /**
+     * Đóng gói lang của theme: `{theme}/lang/{locale}/*.json` → `dist/lang/` (installer chép về `lang/themes/{context}/{slug}`).
+     *
+     * Key của theme là `{context}.key`: nhánh gốc của mỗi file PHẢI là context của theme, nếu không key
+     * tràn sang context khác và đè key của project. Sai thì dừng build thay vì cài ra bản dịch lệch.
+     * Thư mục `lang` không có thì theme không mang lang và `dist/lang` cũ bị xoá (không để bản dịch cũ đi theo).
+     */
+    packThemeLang(projectRoot, distBase, context) {
+        const source = path.resolve(projectRoot, this.themeConfig?.lang || 'lang');
+        const target = path.join(distBase, 'lang');
+        fs.rmSync(target, { recursive: true, force: true });
+        if (!fs.existsSync(source)) return 0;
+        let count = 0;
+        for (const locale of fs.readdirSync(source, { withFileTypes: true })) {
+            if (!locale.isDirectory() || !/^[a-zA-Z]{2,3}(?:[_-][a-zA-Z0-9]{2,8})*$/.test(locale.name)) continue;
+            for (const file of fs.readdirSync(path.join(source, locale.name))) {
+                if (!/^[A-Za-z0-9_-]+\.json$/.test(file)) continue;
+                const from = path.join(source, locale.name, file);
+                const tree = JSON.parse(fs.readFileSync(from, 'utf8'));
+                const roots = Object.keys(tree);
+                if (!tree || typeof tree !== 'object' || Array.isArray(tree) || roots.some(k => k !== context)) {
+                    throw new Error(`lang ${locale.name}/${file}: key phải nằm dưới "${context}." (thấy: ${roots.filter(k => k !== context).join(', ') || 'không phải object'})`);
+                }
+                this.ensureDir(path.join(target, locale.name));
+                fs.copyFileSync(from, path.join(target, locale.name, file));
+                count++;
+            }
+        }
+        if (count) console.log(`   ✓ Packed theme lang: ${count} file → dist/lang`);
+        return count;
     }
 
     /**
