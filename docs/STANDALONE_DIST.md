@@ -317,12 +317,12 @@ giá trị là cấu hình tại thời điểm build; đổi env phải build l
 
 ## Đóng gói bằng Electron
 
-Bản dist là web tĩnh nên Electron chỉ là cái vỏ: không cần Rust, Xcode hay Android SDK, chỉ Node. Mẫu chạy được ở `examples/electron-shell/` (`main.js`, `preload.js`, `package.json`); đã thử với Electron 36 (cửa sổ mở `app://saola`, token đi qua `safeStorage`, khoá lạ bị từ chối, tệp lưu không chứa token dạng rõ).
+Bản dist là web tĩnh nên Electron chỉ là cái vỏ: không cần Rust, Xcode hay Android SDK, chỉ Node. Vỏ là gói `@saolabs/electron` (repo `saolabs/saola-electron`); mẫu `examples/electron-shell/` chỉ có `main.js` ba dòng gọi `startSaolaApp({ dist })`. Đã thử với Electron 36 (cửa sổ mở `app://saola`, token đi qua `safeStorage`, khoá lạ bị từ chối, tệp lưu không chứa token dạng rõ).
 
 1. **Build dist cho vỏ:** `router.mode: "hash"` (không có server trả `index.html` cho đường dẫn sâu), `productionUrl` và `apiUrl` là URL đầy đủ. `auth.mode` mặc định là `bearer`, không có cookie.
-2. **Chép `dist/` vào vỏ:** `examples/electron-shell/dist` hoặc đặt `SAOLA_DIST=<đường dẫn>`; rồi `npm install && npm start`.
-3. **Origin:** mẫu phục vụ dist ở `app://saola` bằng `protocol.handle`, nên API cho phép CORS đúng origin đó (`Access-Control-Allow-Origin: app://saola`, header `Authorization`). Đừng mở trang bằng `file://`: origin là `null`, không nên cho phép.
-4. **Lưu token:** `preload.js` chỉ lộ ba hàm `window.saolaSecureStorage.get/set/delete`; client (`ElectronSafeStorage`, từ 1.16) tự dùng nó cho phiên Bearer. Token mã hoá bằng `safeStorage` của hệ điều hành và ghi vào `userData/saola-secure.json`. Chỉ nhận khoá bắt đầu bằng `saola.` và chỉ từ trang `app://saola`. Không có kho mã hoá thì `set` lỗi, client giữ phiên trong bộ nhớ lần chạy đó và mở lại phải đăng nhập.
+2. **Chép `dist/` vào vỏ:** `examples/electron-shell/dist` hoặc đặt `SAOLA_DIST=<đường dẫn>`; rồi `npm install && npm start`. Trong app của bạn: `npm i -D electron electron-builder @saolabs/electron`.
+3. **Origin:** gói phục vụ dist ở `app://saola` bằng `protocol.handle`, nên API cho phép CORS đúng origin đó (`Access-Control-Allow-Origin: app://saola`, header `Authorization`). Đừng mở trang bằng `file://`: origin là `null`, không nên cho phép.
+4. **Lưu token:** preload của gói chỉ lộ ba hàm `window.saolaSecureStorage.get/set/delete`; client (`ElectronSafeStorage`, từ 1.16) tự dùng nó cho phiên Bearer. Token mã hoá bằng `safeStorage` của hệ điều hành và ghi vào `userData/saola-secure.json`. Chỉ nhận khoá bắt đầu bằng `saola.` và chỉ từ trang `app://saola`. Không có kho mã hoá thì `set` lỗi, client giữ phiên trong bộ nhớ lần chạy đó và mở lại phải đăng nhập.
 5. **Giữ nguyên:** `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. Đừng lộ `ipcRenderer` hay `require` cho trang.
 
 Đóng gói thành `.dmg`/`.exe`/`.AppImage` dùng electron-builder hoặc Electron Forge như mọi app Electron; thư viện Saola không đòi gì thêm.
