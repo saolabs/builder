@@ -1,4 +1,21 @@
-# Saola Builder v1.9.0
+# Saola Builder v1.10.0
+
+First published release since 1.8.1: it includes everything in the 1.9.0 notes below (1.9.0 was never published). **Breaking, read before upgrading:**
+
+- **Dist builds default to bearer auth.** Each dist context gets `auth: { mode: 'bearer', apiUrl }` in its boot config. A static build served from the same origin as a cookie-session server must opt out with `dist.contexts.<ctx>.auth = { "mode": "cookie" }`. SSR pages keep cookie + CSRF; no token is ever written into HTML. Needs `@saolabs/client` ≥ 1.15.
+- **`sao-dist` refuses to build views with literal internal paths**: `href="/x"`, `action="/x"`, `navigate('/x')`, `push/replace('/x')`, `location.href = '/x'` in any `.sao` under `paths.saoView` (default `resources/saola`). Use `href('route.name')`; a line carrying `sao-allow-url` is exempt (give a reason). An existing app with hard-coded paths fails the build until they are moved to `href()`.
+- Theme packages built with 1.8 or earlier must be rebuilt, and need `saola/core` 2.14 to install (see 1.9.0 below).
+
+Added:
+
+- **Origins from configuration**: `productionUrl` (per context; env `SAOLA_DIST_PRODUCTION_URL` / `SAOLA_DIST_<CONTEXT>_PRODUCTION_URL`) and `apiUrl` become the boot config `router.origins`, so the client `href()` renders a relative URL inside a context and a full URL (hash router: `url/#/path`) for other contexts and `api`. A bad URL (not http(s), credentials, query or hash) stops the build.
+- **`dist.runtime`**: path to the JSON written by `saola:export-dist` (saola-kit). The builder reads it instead of running PHP, so no `router.routes` has to be declared twice; a missing file or context stops the build with the command to run.
+- **Static builds**: page requests send `X-Sao-Response: json` and `X-Saola-Client: 2` (no revision exists to negotiate the envelope); the server-rendered `window.APP_CONFIGS.view.ssrData` and the `data-ref="saola-ssr"` boot script of a prerendered page are carried into the packaged HTML, and `modulepreload` links are dropped with the stylesheets.
+- **Theme lang**: `{theme}/lang/{locale}/*.json` is packed into `dist/lang`; every file's top-level key must be the theme's context or the build stops. A theme without `lang/` clears a stale `dist/lang`.
+
+Validation: 62 builder tests (26 in `tests/dist.test.js`: URL lint, origins and bad URL, bearer and cookie auth boot config, `dist.runtime`). Documented in `docs/STANDALONE_DIST.md`.
+
+# Saola Builder v1.9.0 (not published on its own; shipped in 1.10.0)
 
 Themes can be built from descriptor views, and the installed-theme layout changes. **Theme packages built with 1.8 or earlier must be rebuilt**, and need `saola/core` 2.14 to install.
 
