@@ -11,6 +11,7 @@ const { registryPlugin, assetPlugin } = require('./dist-dependencies');
 const { prerender, staticClientRoutes } = require('./dist-static');
 const { prepareFilePreview } = require('./dist-file');
 const { loadDistEnv, applyDistEnv } = require('./dist-env');
+const { assertNoLiteralUrls } = require('./url-lint');
 
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const serialize = value => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -38,7 +39,7 @@ async function loadDistConfig(projectRoot, filename, sourceConfig, mode = 'produ
     }
     if (filename && !fs.existsSync(path.resolve(projectRoot, filename))) throw new Error(`Missing dist config: ${filename}`);
     const common = sourceConfig.dist || {};
-    const { outDir, staticOutDir, defaultContext, contexts: _, ...defaults } = common;
+    const { outDir, staticOutDir, defaultContext, runtime, contexts: _, ...defaults } = common;
     const contexts = {};
     for (const [name, source] of Object.entries(sourceConfig.contexts)) {
         contexts[name] = applyDistEnv({
@@ -52,7 +53,17 @@ async function loadDistConfig(projectRoot, filename, sourceConfig, mode = 'produ
     for (const name of Object.keys(extra.contexts || {})) {
         if (!sourceConfig.contexts[name]) throw new Error(`Unknown source context: ${name}`);
     }
-    return { outDir, staticOutDir, defaultContext: defaultContext || (contexts.web ? 'web' : Object.keys(contexts)[0]), ...extra, contexts };
+    return { outDir, staticOutDir, runtime, defaultContext: defaultContext || (contexts.web ? 'web' : Object.keys(contexts)[0]), ...extra, contexts };
+}
+
+// `runtime`: JSON written by `saola:export-dist` (same shape as export-dist.php), so no PHP is needed at build time.
+function readRuntimeFile(projectRoot, runtime, contexts) {
+    const file = resolveChild(projectRoot, runtime, 'runtime');
+    if (!fs.existsSync(file)) throw new Error(`Missing runtime file ${runtime}: run \`saola:export-dist\` first`);
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const absent = contexts.filter(name => !data[name]);
+    if (absent.length) throw new Error(`${runtime} has no context: ${absent.join(', ')}`);
+    return data;
 }
 
 async function exportRuntimeConfig(projectRoot, contexts) {
@@ -73,9 +84,9 @@ async function exportRuntimeConfig(projectRoot, contexts) {
 
 async function resolveRuntimeConfig(config, projectRoot, exporter = exportRuntimeConfig) {
     const missing = Object.keys(config.contexts).filter(name => config.contexts[name].enabled !== false && !config.contexts[name].router?.routes);
-    const selected = fs.existsSync(path.join(projectRoot, 'bootstrap/app.php'))
-        ? Object.keys(config.contexts).filter(name => config.contexts[name].enabled !== false) : missing;
-    const exported = selected.length ? await exporter(projectRoot, selected) : {};
+    const enabled = Object.keys(config.contexts).filter(name => config.contexts[name].enabled !== false);
+    const selected = config.runtime || fs.existsSync(path.join(projectRoot, 'bootstrap/app.php')) ? enabled : missing;
+    const exported = !selected.length ? {} : config.runtime ? readRuntimeFile(projectRoot, config.runtime, selected) : await exporter(projectRoot, selected);
     for (const [name, cfg] of Object.entries(config.contexts)) {
         const explicitDataEndpoint = cfg.view?.dataEndpoint;
         const runtime = exported[name];
@@ -105,11 +116,38 @@ async function resolveRuntimeConfig(config, projectRoot, exporter = exportRuntim
             cfg.view = {
                 ...cfg.view,
                 ...(cfg.apiUrl !== undefined && !explicitDataEndpoint ? { dataEndpoint: cfg.apiUrl } : {}),
-                fetchOptions: { ...cfg.view?.fetchOptions, headers: { ...cfg.view?.fetchOptions?.headers, ...cfg.api?.headers } },
+                // Bản tĩnh không có revision từ server nên client không tự thêm header phong bì: đòi JSON thẳng.
+                fetchOptions: { ...cfg.view?.fetchOptions, headers: { 'X-Sao-Response': 'json', 'X-Saola-Client': '2', ...cfg.view?.fetchOptions?.headers, ...cfg.api?.headers } },
             };
         }
     }
+    applyOriginsAndAuth(config);
     return config;
+}
+
+/** Strip to an origin-with-path URL; a dist link is relative or full, never protocol-relative or credentialed. */
+function cleanUrl(value, label) {
+    let url;
+    try { url = new URL(value); } catch (_) { throw new Error(`${label} must be an absolute http(s) URL`); }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error(`${label} must be an http(s) URL without credentials, query or hash`);
+    return url.href.replace(/\/+$/, '');
+}
+
+/**
+ * href() in a dist build: relative inside the context, a full URL to any other, from `productionUrl` per context and the
+ * api context from `apiUrl`. The build also moves auth to a bearer access token (no cookie exists on a static/Tauri/mobile origin).
+ */
+function applyOriginsAndAuth(config) {
+    const origins = {};
+    for (const [name, cfg] of Object.entries(config.contexts)) {
+        if (cfg.productionUrl !== undefined) origins[name] = { url: cleanUrl(cfg.productionUrl, `${name}: productionUrl`), ...(cfg.router?.mode === 'hash' ? { hash: true } : {}) };
+    }
+    for (const [name, cfg] of Object.entries(config.contexts)) {
+        const own = { ...origins };
+        if (cfg.apiUrl !== undefined && !own.api) own.api = { url: cfg.apiUrl };
+        if (Object.keys(own).length) cfg.router = { ...cfg.router, origins: { ...own, ...cfg.router?.origins } };
+        if (cfg.auth?.mode !== 'cookie') cfg.auth = { mode: 'bearer', ...(cfg.apiUrl !== undefined ? { apiUrl: cfg.apiUrl } : {}), ...cfg.auth };
+    }
 }
 
 function validateContext(config, sourceConfig, context, projectRoot) {
@@ -172,6 +210,7 @@ function makeBootConfig(cfg) {
         router: { mode: 'history', ...cfg.router, ...(cfg.staticBuild ? { routes: staticClientRoutes(cfg.router.routes, cfg.static) } : {}) },
         view: { ...cfg.view, systemData: { __context__: cfg.context, ...cfg.view?.systemData } },
         api: cfg.api || {},
+        ...(cfg.auth ? { auth: cfg.auth } : {}),
         bundles: cfg.bundles || [],
         i18n: cfg.i18n || undefined,
     };
@@ -235,7 +274,7 @@ async function buildContext(distConfig, sourceConfig, context, projectRoot, depe
     const stage = path.join(temporary, 'output');
     try {
         fs.writeFileSync(path.join(temporary, 'index.html'), html);
-        fs.writeFileSync(path.join(temporary, 'saola-boot.js'), `window.APP_CONFIGS=${serialize(makeBootConfig(cfg))};\nimport(${JSON.stringify(cfg.entry)});\n`);
+        fs.writeFileSync(path.join(temporary, 'saola-boot.js'), `window.APP_CONFIGS=${serialize(makeBootConfig(cfg))};\nif(window.__SAOLA_SSR_DATA__)window.APP_CONFIGS.view={...window.APP_CONFIGS.view,ssrData:window.__SAOLA_SSR_DATA__};\nimport(${JSON.stringify(cfg.entry)});\n`);
         await viteBuild({
             ...cfg.vite,
             plugins: [registryPlugin(compiler, sourceConfig, cfg, temporary, projectRoot), assetPlugin(projectRoot, cfg, html), ...(cfg.vite?.plugins || cssPlugins)].filter(Boolean),
@@ -327,6 +366,7 @@ async function run(args = []) {
     const selectedConfig = { ...config, contexts: Object.fromEntries(contexts.map(name => [name, config.contexts[name]])) };
     for (const name of contexts) if (!selectedConfig.contexts[name]) throw new Error(`Unknown source context: ${name}`);
     await resolveRuntimeConfig(selectedConfig, projectRoot);
+    assertNoLiteralUrls(path.resolve(projectRoot, sourceConfig.paths.saoView || 'resources/saola'), projectRoot);
     // Preflight all outputs before building any context.
     for (const context of contexts) validateContext(config, sourceConfig, context, projectRoot);
     const compiler = new Compiler();

@@ -59,6 +59,19 @@ không bị remap. Mã gọi trực tiếp `App.Http` vẫn dùng cấu hình se
 bootstrap ứng dụng. Server phải hỗ trợ CORS và xác thực phù hợp khi khác origin.
 Mọi cấu hình đóng gói đều có thể đọc từ trình duyệt.
 
+## Routes từ server Rust (`saola:export-dist`)
+
+Dự án dùng `saola-kit` (feature `page`) có lệnh `saola:export-dist [context…] [--out file]`: ghi bảng route client,
+liên kết `href()`, catalog ngôn ngữ và hằng tên view của từng context ra JSON (mặc định
+`storage/saola/dist-runtime.json`), cùng dạng với `export-dist.php`. Trỏ `dist.runtime` tới tệp này trong
+`sao.config.json` và builder đọc nó thay vì chạy PHP, nên không phải khai `router.routes` lần hai:
+
+```json
+{ "dist": { "runtime": "storage/saola/dist-runtime.json" }, "contexts": { "web": { "router": { "mode": "hash" } } } }
+```
+
+Thiếu tệp thì build dừng và nhắc chạy lệnh. `__site` không có trong tệp (không có request khi xuất).
+
 ## Ngôn ngữ
 
 Quy ước Saola mới: [Language System](../../docs/LANGUAGE_SYSTEM.md). Nguồn project/package là `lang/{locale}/*.php` đăng ký với registry rồi sync DB; compiler mới chuyển `__()` trong `.sao` sang `text()`. Runtime nhận `i18n.scope` và `i18n.catalogs[locale] = { scope, revision, messages: tree }`, không thêm file/package vào key. Dist chấp nhận snapshots qua cấu hình hoặc runtime exporter tùy chỉnh; `locales` lọc cả catalogs và legacy messages, giữ default/fallback. Host dùng projection `ClientCatalogs` được phép export; builder không tự dump toàn bộ DB catalog private.
@@ -294,3 +307,10 @@ npm run dist:web -- --static --mode staging
 Mode này chỉ chọn cấu hình đóng gói, không thay `APP_ENV` của Laravel. Tất cả
 giá trị là cấu hình tại thời điểm build; đổi env phải build lại. `.env` không
 được copy vào output; các giá trị được ánh xạ vẫn đọc được trong bundle client.
+
+
+## URL và xác thực của bản dist (07/12/2026)
+
+- **`productionUrl`** (env `SAOLA_DIST_PRODUCTION_URL` / `SAOLA_DIST_<CONTEXT>_PRODUCTION_URL`) khai nơi SPA của từng context được phục vụ; **`apiUrl`** là origin của context `api`. Builder đưa chúng vào `router.origins` của cấu hình boot: `href()` trong cùng context ra đường dẫn tương đối, tới context khác hoặc `api` ra URL đầy đủ (hash router: `url/#/path`). Giá trị phải là URL http(s) không kèm thông tin đăng nhập, query hay hash.
+- **Bearer tự động:** mỗi context dist nhận `auth: { mode: 'bearer', apiUrl }`; client gọi `App.Auth.useBearer` lúc khởi động. Muốn giữ cookie (bản tĩnh cùng origin với server): `dist.contexts.<ctx>.auth = { "mode": "cookie" }`.
+- **Kiểm tra view:** trước khi build, `url-lint` dừng nếu `.sao` còn đường dẫn nội bộ viết cứng (`href="/x"`, `action="/x"`, `navigate('/x')`, `location.href = '/x'`). Xem `docs/URL_AND_ROUTE_RULES.md`.
