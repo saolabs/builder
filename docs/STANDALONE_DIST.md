@@ -326,3 +326,21 @@ Bản dist là web tĩnh nên Electron chỉ là cái vỏ: không cần Rust, X
 5. **Giữ nguyên:** `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. Đừng lộ `ipcRenderer` hay `require` cho trang.
 
 Đóng gói thành `.dmg`/`.exe`/`.AppImage` dùng electron-builder hoặc Electron Forge như mọi app Electron; thư viện Saola không đòi gì thêm.
+
+## Đóng gói bằng Tauri (desktop và mobile native)
+
+Vỏ Tauri 2 mang bản dist trong WebView hệ điều hành; token đăng nhập nằm trong keychain nhờ crate `saola-native` (Keychain macOS/iOS, Credential Manager, Secret Service, Android Keystore). `cargo run -- saola:add native` cài Tauri CLI và crate; dự án Tauri nằm ở `build/app` (`npx tauri init`). Mẫu chạy được: `saola-example/build/app`.
+
+1. **Cargo:** `saola-native = "0.1"`, `tauri = "2"`. `tauri.conf.json` đặt `frontendDist` là thư mục dist và `identifier` là reverse-domain của bạn. Identifier là tên dịch vụ trong keychain, đổi sau khi phát hành thì mọi người dùng phải đăng nhập lại.
+2. **Đăng ký lệnh:**
+   ```rust
+   tauri::Builder::default()
+       .invoke_handler(tauri::generate_handler![
+           saola_native::secure_get, saola_native::secure_set, saola_native::secure_delete,
+       ])
+   ```
+   Không cần capability riêng cho ba lệnh của app. Client (`KeychainTokenStorage`, từ 1.15) tự nhận `__TAURI_INTERNALS__`.
+3. **Build dist cho vỏ:** như Electron: `router.mode: "hash"`, `apiUrl` tuyệt đối, API cho phép CORS origin của WebView (`tauri://localhost` trên macOS/iOS/Linux, `http://tauri.localhost` trên Windows/Android).
+4. **Chạy:** desktop `npx tauri dev` / `npx tauri build`; iOS Simulator `npx tauri ios dev "iPhone 17"` (cần Xcode). Bước build Rust trong Xcode gọi `npm run -- tauri ios xcode-script`, nên thư mục dự án (hoặc cha) phải có `package.json` với script `"tauri": "tauri"`, thiếu thì build lỗi ở "Build Rust Code".
+5. **Kiểm keychain trên máy:** một trang tối thiểu gọi `KeychainTokenStorage.detect('saola.probe')`, ghi token, đọc lại bằng một thể hiện khác (tránh đọc nhầm bản trong bộ nhớ), thử khoá ngoài `saola.` (phải bị từ chối) rồi xoá. Đã chạy đúng trên macOS (`.app` debug) và iOS Simulator (iOS 27).
+6. **Chưa kiểm:** Android (cần JDK, SDK, NDK; code biên dịch được cho `aarch64-linux-android` nhưng chưa chạy trên máy/emulator), Windows, Linux. Thiết bị iOS thật cần ký mã; keychain dùng nhóm mặc định của bundle id.
