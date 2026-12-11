@@ -91,6 +91,9 @@ function previewHtml(html, file, cfg, pages) {
     html = html.replace(/<head\b[^>]*>/i, match => match + (pages ? `<script>(${filePreview.toString()})(${options});</script>` : setup));
     html = html.replace(/<(?:script|link|img|source|video|audio)\b[^>]*>/gi, tag => {
         if (/\brel=["']canonical["']/i.test(tag)) return tag;
+        if (/^<link\b/i.test(tag) && /\brel=["']stylesheet["']/i.test(tag)) {
+            tag = tag.replace(/\s+crossorigin(?:=["'][^"']*["'])?/gi, '');
+        }
         tag = tag.replace(/\bsrcset=["']([^"']*)["']/gi, (_, value) => `srcset="${value.replace(/(^|,\s*)(\/[^\s,]+)/g, (match, prefix, url) => url.startsWith('//') ? match : prefix + (pages ? root : './') + (url.startsWith(cfg.base) ? url.slice(cfg.base.length) : url.slice(1)))}"`);
         return tag.replace(/\b(src|href|poster)=["'](\/[^"']*)["']/gi, (match, attr, value) => {
             if (value.startsWith('//')) return match;

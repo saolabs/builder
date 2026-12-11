@@ -12,6 +12,7 @@ const { prerender, staticClientRoutes } = require('./dist-static');
 const { prepareFilePreview } = require('./dist-file');
 const { loadDistEnv, applyDistEnv } = require('./dist-env');
 const { assertNoLiteralUrls } = require('./url-lint');
+const { resolveAppTarget } = require('./apps');
 
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const serialize = value => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -183,7 +184,7 @@ function validateContext(config, sourceConfig, context, projectRoot) {
     }
     checkRoutes(routes);
     if (cfg.includeViews !== undefined && (!Array.isArray(cfg.includeViews) || cfg.includeViews.some(name => typeof name !== 'string' || !name))) throw new Error('includeViews must be an array of view names or namespace prefixes');
-    const cssInputs = cfg.css === false ? [] : (cfg.css || (fs.existsSync(path.join(projectRoot, 'resources/css/app.css')) ? ['resources/css/app.css'] : []));
+    const cssInputs = cfg.css === false ? [] : (cfg.css || discoverContextCss(projectRoot, sourceConfig, context));
     if (!Array.isArray(cssInputs)) throw new Error('css must be an array of source paths or false');
     const sourceStyles = cssInputs.map(file => resolveChild(projectRoot, file, 'css'));
     for (const file of sourceStyles) if (!fs.existsSync(file)) throw new Error(`Missing CSS source: ${file}`);
@@ -204,10 +205,47 @@ function validateContext(config, sourceConfig, context, projectRoot) {
     return { ...cfg, staticBuild: !!config.staticBuild, context, base, entry, assets, outputDir, containerId, sourceStyles };
 }
 
+function discoverContextCss(projectRoot, sourceConfig, context) {
+    const candidates = [];
+    const saoView = sourceConfig.paths?.saoView || 'resources/saola';
+    const ctx = sourceConfig.contexts?.[context] || {};
+    const pushIf = rel => {
+        if (rel && !candidates.includes(rel) && fs.existsSync(path.join(projectRoot, rel))) {
+            candidates.push(rel);
+        }
+    };
+    pushIf(`${saoView}/${context}/assets/css/app.css`);
+    let themeName = ctx.theme || ctx._contextSource?.selectedTheme || null;
+    if (!themeName && ctx.views && typeof ctx.views === 'object') {
+        for (const dir of Object.values(ctx.views)) {
+            const m = typeof dir === 'string' && dir.match(/(?:^|\/)themes\/([A-Za-z0-9_-]+)\/views(?:\/|$)/);
+            if (m) { themeName = m[1]; break; }
+        }
+    }
+    if (themeName) {
+        pushIf(`${saoView}/${context}/themes/${themeName}/assets/css/app.css`);
+    }
+    if (!candidates.length && fs.existsSync(path.join(projectRoot, 'resources/css/app.css'))) {
+        candidates.push('resources/css/app.css');
+    }
+    return candidates;
+}
+
 function makeBootConfig(cfg) {
+    const routes = cfg.staticBuild ? staticClientRoutes(cfg.router.routes, cfg.static) : cfg.router.routes;
+    let defaultRoute = cfg.router?.defaultRoute;
+    if (!defaultRoute && Array.isArray(routes) && routes.length && !routes.some(r => r.path === '/')) {
+        const staticFirst = routes.find(r => typeof r.path === 'string' && !r.path.includes('{') && !r.path.includes(':'));
+        defaultRoute = (staticFirst || routes[0]).path;
+    }
     return {
         container: `#${cfg.containerId}`,
-        router: { mode: 'history', ...cfg.router, ...(cfg.staticBuild ? { routes: staticClientRoutes(cfg.router.routes, cfg.static) } : {}) },
+        router: {
+            mode: 'history',
+            ...cfg.router,
+            ...(defaultRoute ? { defaultRoute } : {}),
+            ...(cfg.staticBuild ? { routes } : {}),
+        },
         view: { ...cfg.view, systemData: { __context__: cfg.context, ...cfg.view?.systemData } },
         api: cfg.api || {},
         ...(cfg.auth ? { auth: cfg.auth } : {}),
@@ -349,18 +387,51 @@ async function run(args = []) {
     const filenameIndex = args.indexOf('--config');
     if (filenameIndex >= 0 && !args[filenameIndex + 1]) throw new Error('--config requires a filename');
     const filename = filenameIndex >= 0 ? args[filenameIndex + 1] : undefined;
+    const appIndex = args.indexOf('--app');
+    if (appIndex >= 0 && (!args[appIndex + 1] || args[appIndex + 1].startsWith('-'))) throw new Error('--app requires <app[:target]>');
+    const appSpec = appIndex >= 0 ? args[appIndex + 1] : undefined;
     const staticBuild = args.includes('--static');
-    const contextArgs = args.filter((arg, i) => arg !== '--static' && ![filenameIndex, filenameIndex >= 0 ? filenameIndex + 1 : -1, modeIndex, modeIndex >= 0 ? modeIndex + 1 : -1].includes(i));
-    if (contextArgs.length > 1 || contextArgs.some(x => x.startsWith('-'))) throw new Error('Usage: sao-dist [context|all] [--static] [--config filename] [--mode name]');
+    const skipIndices = [
+        filenameIndex, filenameIndex >= 0 ? filenameIndex + 1 : -1,
+        modeIndex, modeIndex >= 0 ? modeIndex + 1 : -1,
+        appIndex, appIndex >= 0 ? appIndex + 1 : -1,
+    ];
+    const contextArgs = args.filter((arg, i) => arg !== '--static' && !skipIndices.includes(i));
+    if (contextArgs.length > 1 || contextArgs.some(x => x.startsWith('-'))) throw new Error('Usage: sao-dist [context|all] [--app app[:target]] [--static] [--config filename] [--mode name]');
     const { config: sourceConfig, projectRoot } = ConfigManager.loadConfig(process.cwd());
     ConfigManager.validateConfig(sourceConfig);
     if (sourceConfig.theme) throw new Error('Use the theme build for theme packages; sao-dist packages applications');
     const config = await loadDistConfig(projectRoot, filename, sourceConfig, mode);
     if (staticBuild) { config.staticBuild = true; config.outDir = config.staticOutDir || 'dist-static'; }
-    const enabled = Object.keys(config.contexts).filter(name => config.contexts[name].enabled !== false);
-    const selected = contextArgs[0] || config.defaultContext || (enabled.length === 1 ? enabled[0] : undefined);
-    if (!selected) throw new Error('Choose a context, configure defaultContext, or run sao-dist all');
-    const contexts = selected === 'all' ? enabled : [selected];
+    let contexts;
+    if (appSpec) {
+        const env = loadDistEnv(projectRoot, mode);
+        const resolved = resolveAppTarget(sourceConfig, appSpec, env);
+        if (!staticBuild) config.outDir = resolved.outDir;
+        const targetCfg = config.contexts[resolved.context];
+        if (!targetCfg) throw new Error(`Unknown source context: ${resolved.context}`);
+        if (resolved.apiUrl && !targetCfg.apiUrl) targetCfg.apiUrl = resolved.apiUrl;
+        if (resolved.target !== 'web' || resolved.mode === 'spa') {
+            targetCfg.router = { mode: 'hash', ...targetCfg.router };
+        }
+        const authOpts = {
+            ...(targetCfg.auth?.options || {}),
+            ...(resolved.auth?.options || {}),
+            ...(resolved.auth?.endpoints ? { endpoints: resolved.auth.endpoints } : {}),
+            ...(resolved.auth?.guard ? { guard: resolved.auth.guard } : {}),
+        };
+        targetCfg.auth = {
+            ...(targetCfg.auth || {}),
+            ...(resolved.auth?.mode ? { mode: resolved.auth.mode } : {}),
+            ...(Object.keys(authOpts).length ? { options: authOpts } : {}),
+        };
+        contexts = [resolved.context];
+    } else {
+        const enabled = Object.keys(config.contexts).filter(name => config.contexts[name].enabled !== false);
+        const selected = contextArgs[0] || config.defaultContext || (enabled.length === 1 ? enabled[0] : undefined);
+        if (!selected) throw new Error('Choose a context, configure defaultContext, pass --app, or run sao-dist all');
+        contexts = selected === 'all' ? enabled : [selected];
+    }
     if (!contexts.length) throw new Error('No dist contexts enabled');
     // Export only selected contexts, so unrelated contexts need no distribution setup.
     const selectedConfig = { ...config, contexts: Object.fromEntries(contexts.map(name => [name, config.contexts[name]])) };

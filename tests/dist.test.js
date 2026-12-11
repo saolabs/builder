@@ -485,3 +485,44 @@ test('views may not hardcode internal paths', () => {
     ];
     for (const line of good) assert.equal(lintSource(line).length, 0, line);
 });
+
+test('makeBootConfig sets defaultRoute for prefixed contexts without root route', () => {
+    const { makeBootConfig } = require('../src/dist');
+    const prefixed = makeBootConfig({
+        context: 'app',
+        containerId: 'app-root',
+        router: { mode: 'hash', routes: [{ name: 'app.todos', path: '/app', component: 'app.todo' }] },
+        view: {},
+    });
+    assert.equal(prefixed.router.defaultRoute, '/app');
+
+    const rootOwned = makeBootConfig({
+        context: 'web',
+        containerId: 'app-root',
+        router: { mode: 'hash', routes: [{ name: 'web.home', path: '/', component: 'web.home' }] },
+        view: {},
+    });
+    assert.equal(rootOwned.router.defaultRoute, undefined);
+
+    const explicit = makeBootConfig({
+        context: 'app',
+        containerId: 'app-root',
+        router: { mode: 'hash', defaultRoute: '/custom', routes: [{ name: 'app.todos', path: '/app', component: 'app.todo' }] },
+        view: {},
+    });
+    assert.equal(explicit.router.defaultRoute, '/custom');
+});
+
+test('prepareFilePreview strips crossorigin on stylesheet links for file:// loading', t => {
+    const { prepareFilePreview } = require('../src/dist-file');
+    const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'sao-dist-file-'));
+    t.after(() => fs.rmSync(stage, { recursive: true, force: true }));
+    fs.writeFileSync(
+        path.join(stage, 'index.html'),
+        '<!doctype html><html><head><link rel="stylesheet" crossorigin href="/assets/app.css"></head><body><div id="app-root"></div></body></html>',
+    );
+    prepareFilePreview(stage, { base: '/' });
+    const html = fs.readFileSync(path.join(stage, 'index.html'), 'utf8');
+    assert.match(html, /<link rel="stylesheet" href="\.\/assets\/app\.css">/);
+    assert.doesNotMatch(html, /<link[^>]*rel="stylesheet"[^>]*crossorigin/);
+});
