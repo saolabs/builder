@@ -1,0 +1,10 @@
+{
+  "name": "saola-electron-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Electron shell for a sao-dist build, on @saolabs/electron",
+  "main": "main.js",
+  "scripts": { "start": "electron ." },
+  "dependencies": { "@saolabs/electron": "^0.1.0" },
+  "devDependencies": { "electron": "^36.0.0" }
+}

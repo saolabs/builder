@@ -1,3 +1,43 @@
+# Saola Builder v1.10.0
+
+First published release since 1.8.1: it includes everything in the 1.9.0 notes below (1.9.0 was never published). **Breaking, read before upgrading:**
+
+- **Dist builds default to bearer auth.** Each dist context gets `auth: { mode: 'bearer', apiUrl }` in its boot config. A static build served from the same origin as a cookie-session server must opt out with `dist.contexts.<ctx>.auth = { "mode": "cookie" }`. SSR pages keep cookie + CSRF; no token is ever written into HTML. Needs `@saolabs/client` ≥ 1.15.
+- **`sao-dist` refuses to build views with literal internal paths**: `href="/x"`, `action="/x"`, `navigate('/x')`, `push/replace('/x')`, `location.href = '/x'` in any `.sao` under `paths.saoView` (default `resources/saola`). Use `href('route.name')`; a line carrying `sao-allow-url` is exempt (give a reason). An existing app with hard-coded paths fails the build until they are moved to `href()`.
+- Theme packages built with 1.8 or earlier must be rebuilt, and need `saola/core` 2.14 to install (see 1.9.0 below).
+
+Added:
+
+- **Origins from configuration**: `productionUrl` (per context; env `SAOLA_DIST_PRODUCTION_URL` / `SAOLA_DIST_<CONTEXT>_PRODUCTION_URL`) and `apiUrl` become the boot config `router.origins`, so the client `href()` renders a relative URL inside a context and a full URL (hash router: `url/#/path`) for other contexts and `api`. A bad URL (not http(s), credentials, query or hash) stops the build.
+- **`dist.runtime`**: path to the JSON written by `saola:export-dist` (saola-kit). The builder reads it instead of running PHP, so no `router.routes` has to be declared twice; a missing file or context stops the build with the command to run.
+- **Static builds**: page requests send `X-Sao-Response: json` and `X-Saola-Client: 2` (no revision exists to negotiate the envelope); the server-rendered `window.APP_CONFIGS.view.ssrData` and the `data-ref="saola-ssr"` boot script of a prerendered page are carried into the packaged HTML, and `modulepreload` links are dropped with the stylesheets.
+- **Theme lang**: `{theme}/lang/{locale}/*.json` is packed into `dist/lang`; every file's top-level key must be the theme's context or the build stops. A theme without `lang/` clears a stale `dist/lang`.
+
+Validation: 62 builder tests (26 in `tests/dist.test.js`: URL lint, origins and bad URL, bearer and cookie auth boot config, `dist.runtime`). Documented in `docs/STANDALONE_DIST.md`.
+
+# Saola Builder v1.9.0 (not published on its own; shipped in 1.10.0)
+
+Themes can be built from descriptor views, and the installed-theme layout changes. **Theme packages built with 1.8 or earlier must be rebuilt**, and need `saola/core` 2.14 to install.
+
+- `compiler.viewFormat` (`"class"` by default, or `"descriptor"`) in `sao.config.json` is passed to `saola/compiler` 3.11 as `--view-format`. An unknown value is a configuration error. A theme with descriptor views and no `src/app/` gets a `main.js` of the form `export default { name, views: registry }` with no `import` at all (not even `defineBundle`); a theme with `src/app/` still imports `defineBundle` for its providers and services. `theme.json` records `viewFormat`. Older compilers ignore the option and keep emitting class views.
+- **Theme namespace** is now `{context}.themes.{slug}` (`web.themes.aurora`) instead of `{context}.{slug}`. `theme.json` `namespace` carries it and `saola:theme:install` rejects packages built for the old namespace. The `views`/`blade` keys in a theme's `sao.config.json` must use the new namespace.
+- **Theme assets** are served from `static/saola/{context}/themes/{slug}/` instead of `static/saola/themes/{context}/{slug}/`; the generated `assetPrefix` follows.
+- The Vite plugin no longer lets Vite empty the output directory. It removes everything in it except `themes/` at the start of a build (only when the directory is inside the project), for every app, not only context packages. Before, a build of the app deleted the installed themes under `static/saola/{context}/themes/`.
+
+Validation: 58 builder tests, including checks for `viewFormat`, the descriptor `main.js` and `theme.json`; real builds of the `aurora` and `demo` themes in `saola/`; an app build in `saola/` that keeps the installed themes.
+
+# Saola Builder v1.8.1
+
+Contexts sharing an output root (`_views`) no longer block each other's builds: when a shared view changes, the first context rewrites it and the next one used to fail with "Generated file was customized or is unowned" because its own ledger still held the old hash. A file that already holds exactly the content about to be written is now accepted; a real hand edit still fails the build.
+
+Validation: 58 builder tests.
+
+# Saola Builder v1.8.0
+
+`sao-dist` carries the data of the client `href()` into dist builds: `export-dist.php` exports each context's `context`, public `links`, `contexts` and `primary` when `saola/core` ≥ 2.13 is installed, and `resolveRuntimeConfig` merges them into `router` below any router keys the dist configuration declares. A dist has no viewer, so only contexts declared `'links' => 'public'` are included.
+
+Validation: 57 builder tests.
+
 # Saola Builder v1.7.0
 
 Passes the new `fuseRows` option to `saola/compiler` 3.8.0 (fused `@foreach` rows). It is enabled only when the project's installed `@saolabs/client` is ≥ 1.10.0, because fused output calls a runtime method older clients do not have. Theme packages are built with it off by default (they run on the installing app's client). `compiler.fuseRows` (`true` / `false`) in `sao.config.json` overrides both. Older compilers ignore the option.

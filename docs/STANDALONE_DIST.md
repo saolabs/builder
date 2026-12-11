@@ -59,6 +59,19 @@ không bị remap. Mã gọi trực tiếp `App.Http` vẫn dùng cấu hình se
 bootstrap ứng dụng. Server phải hỗ trợ CORS và xác thực phù hợp khi khác origin.
 Mọi cấu hình đóng gói đều có thể đọc từ trình duyệt.
 
+## Routes từ server Rust (`saola:export-dist`)
+
+Dự án dùng `saola-kit` (feature `page`) có lệnh `saola:export-dist [context…] [--out file]`: ghi bảng route client,
+liên kết `href()`, catalog ngôn ngữ và hằng tên view của từng context ra JSON (mặc định
+`storage/saola/dist-runtime.json`), cùng dạng với `export-dist.php`. Trỏ `dist.runtime` tới tệp này trong
+`sao.config.json` và builder đọc nó thay vì chạy PHP, nên không phải khai `router.routes` lần hai:
+
+```json
+{ "dist": { "runtime": "storage/saola/dist-runtime.json" }, "contexts": { "web": { "router": { "mode": "hash" } } } }
+```
+
+Thiếu tệp thì build dừng và nhắc chạy lệnh. `__site` không có trong tệp (không có request khi xuất).
+
 ## Ngôn ngữ
 
 Quy ước Saola mới: [Language System](../../docs/LANGUAGE_SYSTEM.md). Nguồn project/package là `lang/{locale}/*.php` đăng ký với registry rồi sync DB; compiler mới chuyển `__()` trong `.sao` sang `text()`. Runtime nhận `i18n.scope` và `i18n.catalogs[locale] = { scope, revision, messages: tree }`, không thêm file/package vào key. Dist chấp nhận snapshots qua cấu hình hoặc runtime exporter tùy chỉnh; `locales` lọc cả catalogs và legacy messages, giữ default/fallback. Host dùng projection `ClientCatalogs` được phép export; builder không tự dump toàn bộ DB catalog private.
@@ -294,3 +307,40 @@ npm run dist:web -- --static --mode staging
 Mode này chỉ chọn cấu hình đóng gói, không thay `APP_ENV` của Laravel. Tất cả
 giá trị là cấu hình tại thời điểm build; đổi env phải build lại. `.env` không
 được copy vào output; các giá trị được ánh xạ vẫn đọc được trong bundle client.
+
+
+## URL và xác thực của bản dist (07/12/2026)
+
+- **`productionUrl`** (env `SAOLA_DIST_PRODUCTION_URL` / `SAOLA_DIST_<CONTEXT>_PRODUCTION_URL`) khai nơi SPA của từng context được phục vụ; **`apiUrl`** là origin của context `api`. Builder đưa chúng vào `router.origins` của cấu hình boot: `href()` trong cùng context ra đường dẫn tương đối, tới context khác hoặc `api` ra URL đầy đủ (hash router: `url/#/path`). Giá trị phải là URL http(s) không kèm thông tin đăng nhập, query hay hash.
+- **Bearer tự động:** mỗi context dist nhận `auth: { mode: 'bearer', apiUrl }`; client gọi `App.Auth.useBearer` lúc khởi động. Muốn giữ cookie (bản tĩnh cùng origin với server): `dist.contexts.<ctx>.auth = { "mode": "cookie" }`.
+- **Kiểm tra view:** trước khi build, `url-lint` dừng nếu `.sao` còn đường dẫn nội bộ viết cứng (`href="/x"`, `action="/x"`, `navigate('/x')`, `location.href = '/x'`). Xem `docs/URL_AND_ROUTE_RULES.md`.
+
+## Đóng gói bằng Electron
+
+Bản dist là web tĩnh nên Electron chỉ là cái vỏ: không cần Rust, Xcode hay Android SDK, chỉ Node. Vỏ là gói `@saolabs/electron` (repo `saolabs/saola-electron`); mẫu `examples/electron-shell/` chỉ có `main.js` ba dòng gọi `startSaolaApp({ dist })`. Đã thử với Electron 36 (cửa sổ mở `app://saola`, token đi qua `safeStorage`, khoá lạ bị từ chối, tệp lưu không chứa token dạng rõ).
+
+1. **Build dist cho vỏ:** `router.mode: "hash"` (không có server trả `index.html` cho đường dẫn sâu), `productionUrl` và `apiUrl` là URL đầy đủ. `auth.mode` mặc định là `bearer`, không có cookie.
+2. **Chép `dist/` vào vỏ:** `examples/electron-shell/dist` hoặc đặt `SAOLA_DIST=<đường dẫn>`; rồi `npm install && npm start`. Trong app của bạn: `npm i -D electron electron-builder @saolabs/electron`.
+3. **Origin:** gói phục vụ dist ở `app://saola` bằng `protocol.handle`, nên API cho phép CORS đúng origin đó (`Access-Control-Allow-Origin: app://saola`, header `Authorization`). Đừng mở trang bằng `file://`: origin là `null`, không nên cho phép.
+4. **Lưu token:** preload của gói chỉ lộ ba hàm `window.saolaSecureStorage.get/set/delete`; client (`ElectronSafeStorage`, từ 1.16) tự dùng nó cho phiên Bearer. Token mã hoá bằng `safeStorage` của hệ điều hành và ghi vào `userData/saola-secure.json`. Chỉ nhận khoá bắt đầu bằng `saola.` và chỉ từ trang `app://saola`. Không có kho mã hoá thì `set` lỗi, client giữ phiên trong bộ nhớ lần chạy đó và mở lại phải đăng nhập.
+5. **Giữ nguyên:** `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. Đừng lộ `ipcRenderer` hay `require` cho trang.
+
+Đóng gói thành `.dmg`/`.exe`/`.AppImage` dùng electron-builder hoặc Electron Forge như mọi app Electron; thư viện Saola không đòi gì thêm.
+
+## Đóng gói bằng Tauri (desktop và mobile native)
+
+Vỏ Tauri 2 mang bản dist trong WebView hệ điều hành; token đăng nhập nằm trong keychain nhờ crate `saola-native` (Keychain macOS/iOS, Credential Manager, Secret Service, Android Keystore). `cargo run -- saola:add native` cài Tauri CLI và crate; dự án Tauri nằm ở `build/app` (`npx tauri init`). Mẫu chạy được: `saola-example/build/app`.
+
+1. **Cargo:** `saola-native = "0.1"`, `tauri = "2"`. `tauri.conf.json` đặt `frontendDist` là thư mục dist và `identifier` là reverse-domain của bạn. Identifier là tên dịch vụ trong keychain, đổi sau khi phát hành thì mọi người dùng phải đăng nhập lại.
+2. **Đăng ký lệnh:**
+   ```rust
+   tauri::Builder::default()
+       .invoke_handler(tauri::generate_handler![
+           saola_native::secure_get, saola_native::secure_set, saola_native::secure_delete,
+       ])
+   ```
+   Không cần capability riêng cho ba lệnh của app. Client (`KeychainTokenStorage`, từ 1.15) tự nhận `__TAURI_INTERNALS__`.
+3. **Build dist cho vỏ:** như Electron: `router.mode: "hash"`, `apiUrl` tuyệt đối, API cho phép CORS origin của WebView (`tauri://localhost` trên macOS/iOS/Linux, `http://tauri.localhost` trên Windows/Android).
+4. **Chạy:** desktop `npx tauri dev` / `npx tauri build`; iOS Simulator `npx tauri ios dev "iPhone 17"` (cần Xcode); Android: JDK 17, `ANDROID_HOME`, `NDK_HOME` (NDK 27), rồi `npx tauri android build --debug --target aarch64 --apk` và `adb install -r` (Gradle tự tải thêm platform SDK nếu cần). Trong WebView Android origin là `http://tauri.localhost`. Bước build Rust trong Xcode gọi `npm run -- tauri ios xcode-script`, nên thư mục dự án (hoặc cha) phải có `package.json` với script `"tauri": "tauri"`, thiếu thì build lỗi ở "Build Rust Code".
+5. **Kiểm keychain trên máy:** một trang tối thiểu gọi `KeychainTokenStorage.detect('saola.probe')`, ghi token, đọc lại bằng một thể hiện khác (tránh đọc nhầm bản trong bộ nhớ), thử khoá ngoài `saola.` (phải bị từ chối) rồi xoá. Đã chạy đúng trên macOS (`.app` debug), iOS Simulator (iOS 27) và emulator Android 15 (API 35, arm64).
+6. **Chưa kiểm:** thiết bị Android thật, Windows, Linux. Thiết bị iOS thật cần ký mã; keychain dùng nhóm mặc định của bundle id.

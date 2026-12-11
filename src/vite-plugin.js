@@ -34,6 +34,7 @@ function saolaPlugin(options = {}) {
     let projectRoot = null;
     let config = null;
     let isDevMode = false;
+    let buildOutDir = null;
     let sourceWatcher = null;
     let rebuildQueue = null;
     const closeWatch = async () => {
@@ -87,7 +88,13 @@ function saolaPlugin(options = {}) {
             isDevMode = command === 'serve';
             loadConfig(path.resolve(viteConfig.root || process.cwd()));
             const aliases = ContextPackages.aliases(config);
-            if (!aliases.length) return;
+            // Theme cài sẵn nằm ở `{outDir}/themes/`: Vite không được tự xoá outDir (kể cả app thường, không dùng
+            // context package); dọn tay ở buildStart, trừ `themes/`. Xem EXTENSION_ARCHITECTURE §10.1.
+            const rootDir = path.resolve(projectRoot || viteConfig.root || process.cwd());
+            const cleanDir = path.resolve(rootDir, viteConfig.build?.outDir
+                || path.join(config.paths?.public || 'public/static/saola', context === 'all' ? '' : context));
+            if (command === 'build' && context !== 'all') buildOutDir = cleanDir;
+            if (!aliases.length) return command === 'build' && context !== 'all' ? {build: {emptyOutDir: false}} : undefined;
             if (context === 'all') throw new Error('Build package contexts separately with Vite; use sao-compile all for compilation.');
             const names = context === 'all' ? Object.keys(config.contexts) : [context];
             const css = [...new Set(names.flatMap(name => Object.values(ContextPackages.source(config.contexts[name])?.css || {})).map(file => path.resolve(projectRoot, file)))];
@@ -97,18 +104,21 @@ function saolaPlugin(options = {}) {
                 : [...new Set([...(Array.isArray(input) ? input : input ? [input] : [path.resolve(projectRoot, config.paths.compiled, `app.${context}.js`)]), ...css])];
             const publicRoot = path.resolve(projectRoot, config.paths.public || 'public/static/saola');
             const outDir = path.resolve(projectRoot, viteConfig.build?.outDir || path.join(publicRoot, context));
-            const installedThemes = path.join(publicRoot, 'themes');
-            if (installedThemes === outDir || installedThemes.startsWith(outDir + path.sep)) throw new Error('Vite outDir must not contain installed themes; build into a context directory.');
             return {
                 base: viteConfig.base ?? `/${path.relative(path.resolve(projectRoot, 'public'), path.join(publicRoot, context)).split(path.sep).join('/')}/`,
                 publicDir: viteConfig.publicDir ?? false,
                 resolve: {alias: aliases},
-                build: {outDir, manifest: viteConfig.build?.manifest ?? 'manifest.json', rollupOptions: {input: inputs, preserveEntrySignatures: viteConfig.build?.rollupOptions?.preserveEntrySignatures ?? 'exports-only'}},
+                build: {outDir, emptyOutDir: false, manifest: viteConfig.build?.manifest ?? 'manifest.json', rollupOptions: {input: inputs, preserveEntrySignatures: viteConfig.build?.rollupOptions?.preserveEntrySignatures ?? 'exports-only'}},
             };
         } },
 
         // Run when Vite server starts or build begins
         async buildStart() {
+            if (!isDevMode && buildOutDir && buildOutDir.startsWith(path.resolve(projectRoot) + path.sep) && fs.existsSync(buildOutDir)) {
+                for (const entry of fs.readdirSync(buildOutDir)) {
+                    if (entry !== 'themes') fs.rmSync(path.join(buildOutDir, entry), {recursive: true, force: true});
+                }
+            }
             try {
                 // Load config from project root
                 const root = projectRoot || process.cwd();

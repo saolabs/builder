@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://saolabs.dev/schemas/sao.config.json",
+  "title": "Saola Project Configuration",
+  "description": "Single source of truth for Saola contexts, multi-platform targets, and multi-app packaging.",
+  "type": "object",
+  "required": ["paths", "contexts"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "paths": {
+      "type": "object",
+      "required": ["resources", "saoView", "bladeView", "compiled"],
+      "properties": {
+        "resources": { "type": "string" },
+        "saoView": { "type": "string" },
+        "bladeView": { "type": "string" },
+        "compiled": { "type": "string" },
+        "public": { "type": "string" },
+        "sharedApp": { "type": "string" },
+        "platforms": { "type": "string", "default": "platforms" },
+        "build": { "type": "string", "default": "build" },
+        "runtime": { "type": "string", "default": "storage/saola/dist-runtime.json" }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "description": "Shared defaults inherited by every app and target unless overridden.",
+      "properties": {
+        "apiUrl": { "type": "string" },
+        "desktop": { "$ref": "#/$defs/platformDefaults" },
+        "mobile": { "$ref": "#/$defs/platformDefaults" },
+        "auth": { "$ref": "#/$defs/authConfig" }
+      }
+    },
+    "contexts": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/contextConfig" }
+    },
+    "apps": {
+      "type": "object",
+      "description": "Deliverable applications built from declared contexts (single `main` app or multiple apps like `user` and `admin`).",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/appConfig" }
+    },
+    "dist": {
+      "type": "object",
+      "description": "Legacy/default distribution settings for sao-dist."
+    }
+  },
+  "$defs": {
+    "engine": {
+      "type": "string",
+      "enum": ["ssr", "spa", "tauri", "electron", "swiftui", "compose"]
+    },
+    "authConfig": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["cookie", "bearer"] },
+        "guard": { "type": "string" },
+        "apiUrl": { "type": "string" },
+        "endpoints": {
+          "type": "object",
+          "properties": {
+            "session": { "type": "string" },
+            "login": { "type": ["string", "null"] },
+            "logout": { "type": "string" },
+            "refresh": { "type": "string" }
+          }
+        },
+        "options": { "type": "object" }
+      }
+    },
+    "platformDefaults": {
+      "type": "object",
+      "properties": {
+        "engine": { "$ref": "#/$defs/engine" }
+      }
+    },
+    "contextConfig": {
+      "type": "object",
+      "required": ["name", "app", "views", "blade", "compiled"],
+      "properties": {
+        "name": { "type": "string" },
+        "mode": { "type": "string", "enum": ["auto", "standalone", "theme", "package", "published"] },
+        "theme": { "type": "string" },
+        "namespace": { "type": "string" },
+        "extends": { "type": "string" },
+        "fallbackLayout": { "type": "string" },
+        "app": { "type": "array", "items": { "type": "string" } },
+        "views": { "type": "object", "additionalProperties": { "type": "string" } },
+        "blade": { "type": "object", "additionalProperties": { "type": "string" } },
+        "compiled": {
+          "type": "object",
+          "properties": {
+            "views": { "type": ["string", "null"] },
+            "app": { "type": ["string", "null"] },
+            "registry": { "type": ["string", "null"] }
+          }
+        },
+        "router": {
+          "type": "object",
+          "properties": {
+            "mode": { "type": "string", "enum": ["history", "hash"] },
+            "base": { "type": "string" }
+          }
+        },
+        "auth": { "$ref": "#/$defs/authConfig" },
+        "dist": { "type": "object" }
+      }
+    },
+    "targetSpec": {
+      "oneOf": [
+        { "type": "boolean" },
+        { "type": "string", "description": "Shorthand context name (uses inherited engine)." },
+        {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "context": { "type": "string" },
+            "engine": { "$ref": "#/$defs/engine" },
+            "mode": { "type": "string", "enum": ["ssr", "spa"] },
+            "id": { "type": "string" },
+            "apiUrl": { "type": "string" },
+            "outDir": { "type": "string" },
+            "platformDir": { "type": "string" },
+            "auth": { "$ref": "#/$defs/authConfig" }
+          }
+        }
+      ]
+    },
+    "appConfig": {
+      "type": "object",
+      "required": ["name", "id", "targets"],
+      "properties": {
+        "name": { "type": "string" },
+        "id": {
+          "type": "string",
+          "description": "Permanent reverse-domain bundle identifier (changing it signs out users)."
+        },
+        "context": { "type": "string" },
+        "apiUrl": { "type": "string" },
+        "auth": { "$ref": "#/$defs/authConfig" },
+        "targets": {
+          "type": "object",
+          "properties": {
+            "web": { "$ref": "#/$defs/targetSpec" },
+            "desktop": { "$ref": "#/$defs/targetSpec" },
+            "macos": { "$ref": "#/$defs/targetSpec" },
+            "windows": { "$ref": "#/$defs/targetSpec" },
+            "linux": { "$ref": "#/$defs/targetSpec" },
+            "mobile": { "$ref": "#/$defs/targetSpec" },
+            "ios": { "$ref": "#/$defs/targetSpec" },
+            "android": { "$ref": "#/$defs/targetSpec" }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}

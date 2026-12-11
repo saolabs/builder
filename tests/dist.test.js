@@ -109,11 +109,16 @@ test('inline dist overrides reuse application routes and exported namespaces', a
         return Object.fromEntries(names.map(name => [name, {
             routes: [{ path: '/', component: `${name}.home` }],
             view: { contextViews: { base: name }, revision: 'v1', systemData: { __layout__: `${name}.layouts.` } },
+            href: { context: name, links: { 'app.home.index': ['app', '/'] }, contexts: { app: { as: 'app', hosts: ['app.test'] } }, primary: 'https://example.test' },
         }]));
     });
     assert.deepEqual(requested, ['web', 'mobile']);
     const html = makeHtml(validateContext(config, source, 'web', root));
     assert.match(html, /web.layouts/);
+    // href() data reaches the boot config of the dist (router.context/links/contexts/primary).
+    assert.match(html, /"links":\{"app\.home\.index":\["app","\/"\]\}/);
+    assert.match(html, /"primary":"https:\/\/example\.test"/);
+    assert.equal(config.contexts.web.router.context, 'web');
     assert.match(html, /X-API-Key/);
     assert.equal(config.contexts.web.base, '/portal/');
     assert.equal(config.contexts.mobile.base, '/');
@@ -268,10 +273,12 @@ test('static route discovery maps directories and HTML, skips parameters and rej
 test('static build exports actual HTML and preserves both prior static output and SPA on render failure', async t => {
     const { root, source, cfg, dependencies } = fixture(t);
     const { packageHtml } = require('../src/dist-static');
-    const sanitized = packageHtml('<html><head><meta name="csrf-token" content="secret"><script>window.APP_CONFIGS={secret:1}</script></head><body><div id="app-root" data-server-rendered="true"><h1>Rendered</h1></div></body></html>', '<script type="module" src="/assets/boot.js"></script>', 'http://localhost');
+    const sanitized = packageHtml('<html><head><meta name="csrf-token" content="secret"><link rel="modulepreload" href="/static/saola/web/themes/aurora/main.js"><script>window.APP_CONFIGS={"secret":1,"view":{"ssrData":{"web.home":{"instances":{"v0":{"viewId":"v0"}}}}}}</script><script type="application/json" data-ref="saola-ssr">{"container":"#app-root","view":"web.home","viewId":"v0"}</script></head><body><div id="app-root" data-server-rendered="true"><h1>Rendered</h1></div></body></html>', '<script type="module" src="/assets/boot.js"></script>', 'http://localhost');
     assert.match(sanitized, /<h1>Rendered/);
     assert.match(sanitized, /\/assets\/boot.js/);
-    assert.doesNotMatch(sanitized, /secret|data-server-rendered/);
+    assert.match(sanitized, /data-ref="saola-ssr"/);
+    assert.match(sanitized, /window\.__SAOLA_SSR_DATA__=/);
+    assert.doesNotMatch(sanitized, /secret|data-server-rendered|window\.APP_CONFIGS=|modulepreload/);
     const metadata = packageHtml('<html><head><link rel="canonical" href="https://neverseo.com/vn"><meta property="og:url" content="https://neverseo.com/vn"></head><body><img src="https://neverseo.com/assets/logo.svg"></body></html>', '', 'https://neverseo.com');
     assert.match(metadata, /href="https:\/\/neverseo.com\/vn"/);
     assert.match(metadata, /content="https:\/\/neverseo.com\/vn"/);
@@ -417,4 +424,105 @@ test('dist api URL replaces exported default await endpoint, preserving explicit
     await resolveRuntimeConfig(config, root, async () => Object.fromEntries(['web', 'mobile'].map(name => [name, { routes: [{ path: '/', component: name + '.home' }], view: { dataEndpoint: 'https://old-server.test' } }])));
     assert.equal(config.contexts.web.view.dataEndpoint, 'https://build.test');
     assert.equal(config.contexts.mobile.view.dataEndpoint, 'https://data.test');
+});
+
+test('dist.runtime reads saola:export-dist JSON instead of bootstrapping PHP', async t => {
+    const { root, source } = fixture(t);
+    source.dist = { runtime: 'storage/saola/dist-runtime.json' };
+    source.contexts = { web: {} };
+    fs.mkdirSync(path.join(root, 'storage/saola'), { recursive: true });
+    const runtime = { web: {
+        routes: [{ name: 'todo', path: '/', component: 'web.todo' }],
+        href: { context: 'web', links: {}, contexts: {}, primary: 'http://x.test' },
+        view: { contextViews: 'web', revision: '', systemData: { __base__: 'web.' } },
+    } };
+    fs.writeFileSync(path.join(root, 'storage/saola/dist-runtime.json'), JSON.stringify(runtime));
+    const config = await loadDistConfig(root, undefined, source);
+    await resolveRuntimeConfig(config, root, async () => { throw new Error('PHP must not run'); });
+    assert.equal(config.contexts.web.router.routes[0].component, 'web.todo');
+    assert.equal(config.contexts.web.router.primary, 'http://x.test');
+    assert.equal(config.contexts.web.view.systemData.__base__, 'web.');
+    source.dist.runtime = 'storage/saola/missing.json';
+    const missing = await loadDistConfig(root, undefined, source);
+    await assert.rejects(resolveRuntimeConfig(missing, root), /saola:export-dist/);
+});
+
+test('dist pins context origins for href() and switches auth to a bearer token', async t => {
+    const { root, source } = fixture(t);
+    source.contexts.web.router = { mode: 'hash', routes: [{ path: '/', component: 'web.home' }] };
+    source.contexts.mobile.dist = { enabled: false };
+    source.contexts.web.dist = { productionUrl: 'https://app.example.com/', apiUrl: 'https://api.example.com/' };
+    const config = await loadDistConfig(root, undefined, source);
+    await resolveRuntimeConfig(config, root, async () => { throw new Error('must not export'); });
+    const web = config.contexts.web;
+    assert.deepEqual(web.router.origins, { web: { url: 'https://app.example.com', hash: true }, api: { url: 'https://api.example.com' } });
+    assert.deepEqual(web.auth, { mode: 'bearer', apiUrl: 'https://api.example.com' });
+    assert.deepEqual(require('../src/dist').makeBootConfig({ ...web, context: 'web', containerId: 'app-root' }).auth, web.auth);
+});
+
+test('an explicit cookie auth mode and a bad productionUrl are respected', async t => {
+    const { root, source } = fixture(t);
+    source.contexts.web.router = { routes: [{ path: '/', component: 'web.home' }] };
+    source.contexts.mobile.dist = { enabled: false };
+    source.contexts.web.dist = { auth: { mode: 'cookie' } };
+    const config = await loadDistConfig(root, undefined, source);
+    await resolveRuntimeConfig(config, root, async () => { throw new Error('must not export'); });
+    assert.deepEqual(config.contexts.web.auth, { mode: 'cookie' });
+    source.contexts.web.dist = { productionUrl: 'https://u:p@app.example.com' };
+    const bad = await loadDistConfig(root, undefined, source);
+    await assert.rejects(resolveRuntimeConfig(bad, root, async () => ({})), /productionUrl/);
+});
+
+test('views may not hardcode internal paths', () => {
+    const { lintSource } = require('../src/url-lint');
+    const bad = [
+        '<a href="/todos">x</a>', "<form action='/save'>", "<button @click(App.Router.navigate('/home'))>", "location.href = '/login'",
+    ];
+    for (const line of bad) assert.equal(lintSource(line).length, 1, line);
+    const good = [
+        '<a href="{{ href(\'todos\') }}">x</a>', '<a href="https://example.com/x">x</a>', '<a href="//cdn.example.com">x</a>',
+        '<a href="#top">x</a>', '<a href="/legacy"> <!-- sao-allow-url -->', '<img src="/img/a.png">',
+    ];
+    for (const line of good) assert.equal(lintSource(line).length, 0, line);
+});
+
+test('makeBootConfig sets defaultRoute for prefixed contexts without root route', () => {
+    const { makeBootConfig } = require('../src/dist');
+    const prefixed = makeBootConfig({
+        context: 'app',
+        containerId: 'app-root',
+        router: { mode: 'hash', routes: [{ name: 'app.todos', path: '/app', component: 'app.todo' }] },
+        view: {},
+    });
+    assert.equal(prefixed.router.defaultRoute, '/app');
+
+    const rootOwned = makeBootConfig({
+        context: 'web',
+        containerId: 'app-root',
+        router: { mode: 'hash', routes: [{ name: 'web.home', path: '/', component: 'web.home' }] },
+        view: {},
+    });
+    assert.equal(rootOwned.router.defaultRoute, undefined);
+
+    const explicit = makeBootConfig({
+        context: 'app',
+        containerId: 'app-root',
+        router: { mode: 'hash', defaultRoute: '/custom', routes: [{ name: 'app.todos', path: '/app', component: 'app.todo' }] },
+        view: {},
+    });
+    assert.equal(explicit.router.defaultRoute, '/custom');
+});
+
+test('prepareFilePreview strips crossorigin on stylesheet links for file:// loading', t => {
+    const { prepareFilePreview } = require('../src/dist-file');
+    const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'sao-dist-file-'));
+    t.after(() => fs.rmSync(stage, { recursive: true, force: true }));
+    fs.writeFileSync(
+        path.join(stage, 'index.html'),
+        '<!doctype html><html><head><link rel="stylesheet" crossorigin href="/assets/app.css"></head><body><div id="app-root"></div></body></html>',
+    );
+    prepareFilePreview(stage, { base: '/' });
+    const html = fs.readFileSync(path.join(stage, 'index.html'), 'utf8');
+    assert.match(html, /<link rel="stylesheet" href="\.\/assets\/app\.css">/);
+    assert.doesNotMatch(html, /<link[^>]*rel="stylesheet"[^>]*crossorigin/);
 });

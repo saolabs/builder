@@ -18,7 +18,7 @@ function loadDistEnv(projectRoot, mode = 'production', processEnv = process.env)
 
 function applyDistEnv(cfg, context, env) {
     const prefix = `SAOLA_DIST_${context.replace(/-/g, '_').toUpperCase()}_`;
-    const fields = { BASE_URL: 'baseUrl', API_URL: 'apiUrl', API_KEY: 'apiKey', API_KEY_HEADER: 'apiKeyHeader' };
+    const fields = { BASE_URL: 'baseUrl', API_URL: 'apiUrl', PRODUCTION_URL: 'productionUrl', API_KEY: 'apiKey', API_KEY_HEADER: 'apiKeyHeader' };
     const value = suffix => Object.hasOwn(env, prefix + suffix) ? env[prefix + suffix] : env['SAOLA_DIST_' + suffix];
     for (const [suffix, field] of Object.entries(fields)) {
         const setting = value(suffix);

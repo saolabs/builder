@@ -40,14 +40,31 @@ async function renderPage(projectRoot, url, output) {
     } catch (error) { throw new Error(`Static render failed: ${error.stderr || error.message}`); }
 }
 
+const serialize = value => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+
+function extractSsrData(rendered) {
+    const match = rendered.match(/<script\b[^>]*>\s*window\.APP_CONFIGS\s*=\s*(\{[\s\S]*?\})\s*;?\s*<\/script\s*>/i);
+    if (!match) return null;
+    try {
+        const parsed = JSON.parse(match[1]);
+        return parsed?.view?.ssrData && typeof parsed.view.ssrData === 'object' ? parsed.view.ssrData : null;
+    } catch (_) {
+        return null;
+    }
+}
+
 function packageHtml(rendered, shell, origin) {
     if (!/<html\b/i.test(rendered)) throw new Error('Renderer did not return a complete HTML document');
+    const ssrBootMatch = rendered.match(/<script\b[^>]*\bdata-ref=["']saola-ssr["'][^>]*>[\s\S]*?<\/script\s*>/i);
+    const ssrBoot = ssrBootMatch ? ssrBootMatch[0] : '';
+    const ssrData = extractSsrData(rendered);
+    const ssrDataScript = ssrData ? `<script>window.__SAOLA_SSR_DATA__=${serialize(ssrData)};</script>` : '';
     // The built client boot owns config. Server-specific scripts and session tokens are not exported.
     let html = rendered.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
         .replace(/<meta\b[^>]*name=["']csrf-token["'][^>]*>/gi, '')
         .replace(/\sdata-server-rendered=["'][^"']*["']/gi, '')
-        .replace(/<link\b[^>]*rel=["']stylesheet["'][^>]*>/gi, '');
-    const assets = [...shell.matchAll(/<link\b[^>]*>|<script\b[^>]*>[\s\S]*?<\/script\s*>/gi)].map(match => match[0]).join('\n');
+        .replace(/<link\b[^>]*rel=["'](?:stylesheet|modulepreload)["'][^>]*>/gi, '');
+    const assets = [ssrDataScript, ssrBoot, ...shell.matchAll(/<link\b[^>]*>|<script\b[^>]*>[\s\S]*?<\/script\s*>/gi)].map(match => typeof match === 'string' ? match : match[0]).filter(Boolean).join('\n');
     html = html.replace(/<\/head\s*>/i, assets + '\n</head>');
     html = html.replace(/<(?:a|img|script|link|source)\b[^>]*>/gi, tag => {
         if (/\brel=["']canonical["']/i.test(tag)) return tag;
