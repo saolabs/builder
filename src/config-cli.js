@@ -50,7 +50,7 @@ function printHelp() {
 Usage:
   sao-config init [--preset ${PRESETS.join('|')}] [--name <title>] [--id <bundleId>] [--api-url <url>] [--force] [--config sao.config.json]
   sao-config add-context <name> [--mode standalone|theme|admin-theme] [--theme <theme>] [--extends <ctx>] [--views <path>] [--router history|hash] [--guard <name>] [--fallback-layout <layout>] [--mkdir] [--force]
-  sao-config add-app <name> [--title <name>] [--id <bundleId>] [--context <ctx>] [--api-url <url>] [--web <ctx>] [--desktop <ctx|true|false>] [--mobile <ctx|true|false>] [--ios <ctx>] [--android <ctx>] [--desktop-engine tauri|electron] [--mobile-engine tauri|swiftui|compose] [--force]
+  sao-config add-app <name> [--title <name>] [--id <bundleId>] [--context <ctx>] [--api-url <url>] [--web <ctx>] [--desktop <ctx|true|false>] [--mobile <ctx|true|false>] [--ios <ctx>] [--android <ctx>] [--desktop-engine tauri|electron|native] [--mobile-engine tauri|swiftui|compose] [--force]
   sao-config set-target <app> <target> [--context <ctx>] [--engine <engine>] [--mode ssr|spa] [--id <bundleId>] [--api-url <url>] [--out-dir <dir>] [--platform-dir <dir>] [--disable]
   sao-config show [app[:target]] [--json] [--config sao.config.json]`);
 }

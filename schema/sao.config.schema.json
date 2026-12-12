@@ -51,7 +51,7 @@
   "$defs": {
     "engine": {
       "type": "string",
-      "enum": ["ssr", "spa", "tauri", "electron", "swiftui", "compose"]
+      "enum": ["ssr", "spa", "tauri", "electron", "swiftui", "compose", "native"]
     },
     "authConfig": {
       "type": "object",

@@ -9,7 +9,7 @@
  */
 const PRESETS = ['default', 'unified', 'split-mobile', 'per-platform', 'multi-app'];
 const KNOWN_TARGETS = ['web', 'desktop', 'macos', 'windows', 'linux', 'mobile', 'ios', 'android'];
-const KNOWN_ENGINES = ['ssr', 'spa', 'tauri', 'electron', 'swiftui', 'compose'];
+const KNOWN_ENGINES = ['ssr', 'spa', 'tauri', 'electron', 'swiftui', 'compose', 'native'];
 const CONTEXT_MODES = ['standalone', 'theme', 'admin-theme', 'package'];
 
 const DEFAULT_BEARER_ENDPOINTS = {
@@ -75,6 +75,10 @@ function defaultFolders(config, appName, multiApp, targetName, engine) {
     }
     if (engine === 'compose') {
         const dir = `${prefixPlatform}/android`;
+        return { platformDir: dir, outDir: `${dir}/generated` };
+    }
+    if (engine === 'native') {
+        const dir = `${prefixPlatform}/desktop-native`;
         return { platformDir: dir, outDir: `${dir}/generated` };
     }
     if (engine === 'electron') {
@@ -156,6 +160,9 @@ function resolveTarget(config, appName, targetName, env = process.env) {
 
     if (!KNOWN_ENGINES.includes(engine)) {
         throw new Error(`${appName}:${targetName} uses unknown engine "${engine}". Known engines: ${KNOWN_ENGINES.join(', ')}`);
+    }
+    if (engine === 'native' && group !== 'desktop') {
+        throw new Error(`${appName}:${targetName}: engine "native" is for desktop targets (use swiftui or compose on mobile)`);
     }
 
     const folders = defaultFolders(config, appName, multiApp, targetName, engine);
