@@ -101,7 +101,7 @@ class Compiler {
         try {
             const { config, projectRoot } = ConfigManager.loadConfig(process.cwd());
             this.projectRoot = projectRoot;
-            this.resolvePhpCompilerPath(projectRoot);
+            if (!this.resolveRustCompiler(projectRoot)) this.resolvePhpCompilerPath(projectRoot);
             ConfigManager.validateConfig(config);
 
             const context = args[0] || 'default';
@@ -128,7 +128,7 @@ class Compiler {
      */
     async buildContext(config, projectRoot, contextName) {
         this.projectRoot = projectRoot;
-        this.resolvePhpCompilerPath(projectRoot);
+        if (!this.resolveRustCompiler(projectRoot)) this.resolvePhpCompilerPath(projectRoot);
         // Reset compiled contexts for single context build
         this.compiledContexts = [];
         
@@ -175,7 +175,7 @@ class Compiler {
      */
     async buildContextWithoutViewsUpdate(config, projectRoot, contextName) {
         this.projectRoot = projectRoot;
-        this.resolvePhpCompilerPath(projectRoot);
+        if (!this.resolveRustCompiler(projectRoot)) this.resolvePhpCompilerPath(projectRoot);
         // idMode phải KHỚP giữa lúc compile và lúc app chạy, và phải khớp giữa
         // app với mọi theme cài vào. Biến môi trường vô hình là cơ chế sai cho
         // một giá trị như vậy — đọc từ config, và ghi ra artifact ở Phase 2.
@@ -408,7 +408,9 @@ class Compiler {
             throw new Error(`Invalid blade configuration for namespace "${namespace}". Expected string path, got: ${typeof bladeRelPath}`);
         }
         const bladeBaseDir = ConfigManager.resolveBladePath(projectRoot, paths, bladeRelPath);
-        const bladePath = path.join(bladeBaseDir, dirPath, `${fileNameNoExt}.blade.php`);
+        // rust-saoc sinh template Jinja mà Laravel for Rust nạp theo tên `.html`.
+        const rust = !!this.resolveRustCompiler(this.projectRoot || process.cwd());
+        const bladePath = path.join(bladeBaseDir, dirPath, `${fileNameNoExt}${rust ? '.html' : '.blade.php'}`);
         const compiledViewsRelPath = contextConfig.compiled.views;
         const compiledViewsDir = ConfigManager.resolveCompiledPath(projectRoot, paths, compiledViewsRelPath);
         // Shared views always sit under `_views/` and do not count, so adding them never moves a context's own output.
@@ -447,7 +449,10 @@ class Compiler {
 
         this.ensureDir(path.dirname(bladePath));
         this.ensureDir(path.dirname(jsPath));
-        this.writeOutput(bladePath, result.blade);
+        // View mà rust-saoc không làm SSR được: bỏ template cũ để server trả shell cho client tự dựng.
+        // ponytail: template `.html` của view đã xoá còn lại (không quét, `resources/views` có tệp viết tay).
+        if (rust && !result.blade) fs.rmSync(bladePath, { force: true });
+        else this.writeOutput(bladePath, result.blade);
         this.writtenBlade?.add(path.resolve(bladePath));
         this.writeOutput(jsPath, result.js);
         // A declaration annotation can switch an existing generated view to TS.
@@ -926,6 +931,19 @@ class Compiler {
     }
 
     /**
+     * Lệnh `rust-saoc` cho app Laravel for Rust (cùng hợp đồng `compile --json` với `saoc` PHP), hoặc null
+     * khi project dùng compiler PHP. SAOLA_PHP_COMPILER và `saoc` trong vendor/ luôn thắng.
+     * SAOLA_COMPILER trỏ tới binary; không đặt thì lấy `rust-saoc` trên PATH.
+     */
+    resolveRustCompiler(projectRoot = process.cwd()) {
+        const vendored = ['vendor/bin/saoc', 'vendor/saola/compiler/bin/saoc']
+            .some(file => fs.existsSync(path.resolve(projectRoot, file)));
+        if (process.env.SAOLA_PHP_COMPILER || vendored) return null;
+        if (!process.env.SAOLA_COMPILER && !fs.existsSync(path.resolve(projectRoot, 'Cargo.toml'))) return null;
+        return process.env.SAOLA_COMPILER || 'rust-saoc';
+    }
+
+    /**
      * Thư mục project cho `saoc --directives` (saoc tự dò `sao.directives.php`
      * của app và `extra.saola.directives` của package), hoặc null khi project
      * không khai báo gì — để compiler cũ không biết cờ này vẫn build được.
@@ -961,14 +979,17 @@ class Compiler {
             });
         }
         return new Promise((resolve, reject) => {
+            const root = this.projectRoot || process.cwd();
+            const rust = this.resolveRustCompiler(root);
             let phpCompilerPath;
             try {
-                phpCompilerPath = this.resolvePhpCompilerPath(this.projectRoot || process.cwd());
+                if (!rust) phpCompilerPath = this.resolvePhpCompilerPath(root);
             } catch (error) {
                 reject(error);
                 return;
             }
-            const args = [phpCompilerPath, 'compile', '-', '--json'];
+            const name = rust ? 'Rust compiler' : 'PHP compiler';
+            const args = [...(rust ? [] : [phpCompilerPath]), 'compile', '-', '--json'];
             const optionNames = {
                 viewPath: 'view-path', functionName: 'fn', factoryName: 'factory',
                 namespace: 'namespace', emit: 'emit', lang: 'lang',
@@ -984,9 +1005,9 @@ class Compiler {
             if (options.sandbox) args.push('--sandbox');
             if (directives) args.push(`--directives=${directives}`);
 
-            const child = spawn(process.env.SAOLA_PHP_BINARY || 'php', args, {
+            const child = spawn(rust || process.env.SAOLA_PHP_BINARY || 'php', args, {
                 stdio: ['pipe', 'pipe', 'pipe'],
-                cwd: this.projectRoot || path.dirname(phpCompilerPath)
+                cwd: this.projectRoot || (rust ? root : path.dirname(phpCompilerPath))
             });
             // setEncoding thay vì data.toString(): toString() giải mã TỪNG CHUNK
             // riêng lẻ, nên ký tự UTF-8 nhiều byte nằm vắt qua ranh giới chunk sẽ
@@ -998,10 +1019,13 @@ class Compiler {
             let stderr = '';
             child.stdout.on('data', data => { stdout += data; });
             child.stderr.on('data', data => { stderr += data; });
-            child.on('error', error => reject(new Error(`Failed to spawn PHP compiler: ${error.message}`)));
+            const hint = rust ? ' Cần saola-compiler 0.0.7 trở lên: `cargo install saola-compiler`, hoặc đặt SAOLA_COMPILER.' : '';
+            child.on('error', error => reject(new Error(`Failed to spawn ${name}: ${error.message}.${hint}`)));
             child.on('close', code => {
                 if (code !== 0) {
-                    reject(new Error(stderr.trim() || `PHP compiler exited with code ${code}`));
+                    // Thoát 2 của rust-saoc là "không hiểu lệnh": thường là bản cũ.
+                    const old = code === 2 ? hint : '';
+                    reject(new Error((stderr.trim() || `${name} exited with code ${code}`) + old));
                     return;
                 }
                 // Compile THÀNH CÔNG vẫn có thể kèm cảnh báo (vd: tên builtin JS
@@ -1011,11 +1035,12 @@ class Compiler {
                 try {
                     const result = JSON.parse(stdout);
                     if (typeof result.blade !== 'string' || typeof result.js !== 'string') {
-                        throw new Error('PHP compiler returned incomplete output');
+                        throw new Error(`${name} returned incomplete output`);
                     }
+                    if (rust) for (const warning of result.warnings || []) console.warn(`  ⚠️  ${warning}`);
                     resolve(result);
                 } catch (error) {
-                    reject(new Error(`Invalid PHP compiler response: ${error.message}`));
+                    reject(new Error(`Invalid ${name} response: ${error.message}`));
                 }
             });
             child.stdin.end(source);
@@ -1024,7 +1049,8 @@ class Compiler {
 
     /** Khởi động NDJSON worker cho watch mode để tránh PHP startup mỗi lần sửa. */
     startPhpWorker() {
-        if (this.phpWorker) return;
+        // rust-saoc khởi động đủ nhanh để gọi từng tệp, không có chế độ `serve`.
+        if (this.phpWorker || this.resolveRustCompiler(this.projectRoot || process.cwd())) return;
         const phpCompilerPath = this.resolvePhpCompilerPath(this.projectRoot || process.cwd());
         const worker = spawn(process.env.SAOLA_PHP_BINARY || 'php', [phpCompilerPath, 'serve'], {
             stdio: ['pipe', 'pipe', 'pipe'],

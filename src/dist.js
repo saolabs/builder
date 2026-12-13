@@ -205,6 +205,35 @@ function validateContext(config, sourceConfig, context, projectRoot) {
     return { ...cfg, staticBuild: !!config.staticBuild, context, base, entry, assets, outputDir, containerId, sourceStyles };
 }
 
+/** The `@sao`, `@compiled`, `@<context>`… aliases compiled views and app scripts import through. */
+function viteAliases(projectRoot, sourceConfig, context) {
+    const { saoView, compiled, sharedApp } = sourceConfig.paths;
+    return {
+        '@': path.join(projectRoot, 'resources/js'),
+        '@sao': path.resolve(projectRoot, saoView),
+        '@compiled': path.resolve(projectRoot, compiled),
+        '@app': path.resolve(projectRoot, saoView, sharedApp || '_app'),
+        '@views': path.resolve(projectRoot, compiled, context),
+        ...Object.fromEntries(Object.keys(sourceConfig.contexts).map(name => [`@${name}`, path.resolve(projectRoot, saoView, name)])),
+    };
+}
+
+/** The project's own Vite, with its Tailwind plugin when there is source CSS to process. */
+async function loadVite(projectRoot, withCss) {
+    const projectRequire = createRequire(path.join(projectRoot, 'package.json'));
+    let viteEntry;
+    try { viteEntry = projectRequire.resolve('vite'); } catch (_) { throw new Error('sao-dist requires Vite installed in the consuming project'); }
+    const viteBuild = (await import(pathToFileURL(viteEntry).href)).build;
+    let plugins = [];
+    if (withCss) {
+        // Reuse the installed Tailwind processor for source CSS, without Laravel's output hooks.
+        let tailwindEntry;
+        try { tailwindEntry = projectRequire.resolve('@tailwindcss/vite'); } catch (_) { /* Plain CSS needs no plugin. */ }
+        if (tailwindEntry) plugins = [(await import(pathToFileURL(tailwindEntry).href)).default()];
+    }
+    return { viteBuild, plugins };
+}
+
 function discoverContextCss(projectRoot, sourceConfig, context) {
     const candidates = [];
     const saoView = sourceConfig.paths?.saoView || 'resources/saola';
@@ -293,18 +322,7 @@ async function buildContext(distConfig, sourceConfig, context, projectRoot, depe
     const html = makeHtml({ ...cfg, bootEntry: './saola-boot.js' });
     let viteBuild = dependencies.viteBuild;
     let cssPlugins = [];
-    if (!viteBuild) {
-        const projectRequire = createRequire(path.join(projectRoot, 'package.json'));
-        let viteEntry;
-        try { viteEntry = projectRequire.resolve('vite'); } catch (_) { throw new Error('sao-dist requires Vite installed in the consuming project'); }
-        viteBuild = (await import(pathToFileURL(viteEntry).href)).build;
-        // Reuse the installed Tailwind processor for source CSS, without Laravel's output hooks.
-        if (cfg.sourceStyles.length && !cfg.vite?.plugins) {
-            let tailwindEntry;
-            try { tailwindEntry = projectRequire.resolve('@tailwindcss/vite'); } catch (_) { /* Plain CSS needs no plugin. */ }
-            if (tailwindEntry) cssPlugins = [(await import(pathToFileURL(tailwindEntry).href)).default()];
-        }
-    }
+    if (!viteBuild) ({ viteBuild, plugins: cssPlugins } = await loadVite(projectRoot, cfg.sourceStyles.length && !cfg.vite?.plugins));
     const compiler = dependencies.compiler || new Compiler();
     await compiler.buildContext(sourceConfig, projectRoot, context);
     if (!fs.existsSync(cfg.entry)) throw new Error(`Missing compiled entry: ${cfg.entry}`);
@@ -322,15 +340,7 @@ async function buildContext(distConfig, sourceConfig, context, projectRoot, depe
             publicDir: false,
             resolve: {
                 ...cfg.vite?.resolve,
-                alias: {
-                    '@': path.join(projectRoot, 'resources/js'),
-                    '@sao': path.resolve(projectRoot, sourceConfig.paths.saoView),
-                    '@compiled': path.resolve(projectRoot, sourceConfig.paths.compiled),
-                    '@app': path.resolve(projectRoot, sourceConfig.paths.saoView, sourceConfig.paths.sharedApp || '_app'),
-                    '@views': path.resolve(projectRoot, sourceConfig.paths.compiled, context),
-                    ...Object.fromEntries(Object.keys(sourceConfig.contexts).map(name => [`@${name}`, path.resolve(projectRoot, sourceConfig.paths.saoView, name)])),
-                    ...cfg.vite?.resolve?.alias,
-                },
+                alias: { ...viteAliases(projectRoot, sourceConfig, context), ...cfg.vite?.resolve?.alias },
             },
             build: { ...cfg.vite?.build, outDir: stage, emptyOutDir: false, sourcemap: cfg.sourcemap ?? false },
         });
@@ -446,4 +456,4 @@ async function run(args = []) {
 }
 
 const defineDistConfig = config => config;
-module.exports = { defineDistConfig, run, buildContext, loadDistConfig, resolveRuntimeConfig, exportRuntimeConfig, validateContext, makeBootConfig, makeHtml, copyAsset };
+module.exports = { discoverContextCss, viteAliases, loadVite, defineDistConfig, run, buildContext, loadDistConfig, resolveRuntimeConfig, exportRuntimeConfig, validateContext, makeBootConfig, makeHtml, copyAsset };

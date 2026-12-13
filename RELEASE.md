@@ -1,3 +1,8 @@
+# Saola Builder v1.13.0
+
+- New `sao-web [context]`: production assets of a server-rendered Laravel for Rust app. Jinja templates go to `resources/views`, one bundle per context to `public/saola/<context>/<context>.{js,css}` (fixed names: no cache busting yet).
+- A project with a `Cargo.toml` and no vendored PHP compiler compiles with `rust-saoc` (`cargo install saola-compiler`), so `sao-dist` and `sao-web` need no PHP. `SAOLA_PHP_COMPILER` keeps the PHP compiler.
+
 # Saola Builder v1.10.0
 
 First published release since 1.8.1: it includes everything in the 1.9.0 notes below (1.9.0 was never published). **Breaking, read before upgrading:**

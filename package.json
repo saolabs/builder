@@ -1,6 +1,6 @@
 {
     "name": "@saolabs/builder",
-    "version": "1.12.0",
+    "version": "1.13.0",
     "description": "Saola Builder - builds .sao applications with the saola/compiler Composer package",
     "main": "src/index.js",
     "exports": {
@@ -23,7 +23,7 @@
     "type": "commonjs",
     "scripts": {
         "check": "npm ci --dry-run --ignore-scripts && npm audit && npm test && npm run check:pack",
-        "test": "node src/test.js && node tests/test_typed_output.js && node tests/test_manifest_contract.js && node tests/test_theme_install_safety.js && node --test tests/dist.test.js tests/watcher.test.js tests/directives.test.js tests/context-packages.test.js tests/context-modes.test.js tests/apps-config.test.js",
+        "test": "node src/test.js && node tests/test_typed_output.js && node tests/test_manifest_contract.js && node tests/test_theme_install_safety.js && node --test tests/dist.test.js tests/watcher.test.js tests/directives.test.js tests/context-packages.test.js tests/context-modes.test.js tests/apps-config.test.js tests/rust-compiler.test.js",
         "test:context-sources": "node tests/integration/context-sources.mjs",
         "check:pack": "npm pack --dry-run --ignore-scripts",
         "publish-dry-run": "npm publish --dry-run",
@@ -55,6 +55,7 @@
         "sao-build": "src/build-cli.js",
         "sao-dev": "src/dev-cli.js",
         "sao-dist": "src/dist-cli.js",
+        "sao-web": "src/web.js",
         "sao-config": "src/config-cli.js"
     },
     "directories": {
