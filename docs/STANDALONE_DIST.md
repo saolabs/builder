@@ -329,14 +329,14 @@ Bản dist là web tĩnh nên Electron chỉ là cái vỏ: không cần Rust, X
 
 ## Đóng gói bằng Tauri (desktop và mobile native)
 
-Vỏ Tauri 2 mang bản dist trong WebView hệ điều hành; token đăng nhập nằm trong keychain nhờ crate `saola-native` (Keychain macOS/iOS, Credential Manager, Secret Service, Android Keystore). `cargo run -- saola:add native` cài Tauri CLI và crate; dự án Tauri nằm ở `build/app` (`npx tauri init`). Mẫu chạy được: `saola-example/build/app`.
+Vỏ Tauri 2 mang bản dist trong WebView hệ điều hành; token đăng nhập nằm trong keychain nhờ crate `saola-tauri` (Keychain macOS/iOS, Credential Manager, Secret Service, Android Keystore). `cargo run -- saola:add native` cài Tauri CLI và crate; dự án Tauri nằm ở `build/app` (`npx tauri init`). Mẫu chạy được: `saola-example/build/app`.
 
-1. **Cargo:** `saola-native = "0.1"`, `tauri = "2"`. `tauri.conf.json` đặt `frontendDist` là thư mục dist và `identifier` là reverse-domain của bạn. Identifier là tên dịch vụ trong keychain, đổi sau khi phát hành thì mọi người dùng phải đăng nhập lại.
+1. **Cargo:** `saola-tauri = "0.1"`, `tauri = "2"`. `tauri.conf.json` đặt `frontendDist` là thư mục dist và `identifier` là reverse-domain của bạn. Identifier là tên dịch vụ trong keychain, đổi sau khi phát hành thì mọi người dùng phải đăng nhập lại.
 2. **Đăng ký lệnh:**
    ```rust
    tauri::Builder::default()
        .invoke_handler(tauri::generate_handler![
-           saola_native::secure_get, saola_native::secure_set, saola_native::secure_delete,
+           saola_tauri::secure_get, saola_tauri::secure_set, saola_tauri::secure_delete,
        ])
    ```
    Không cần capability riêng cho ba lệnh của app. Client (`KeychainTokenStorage`, từ 1.15) tự nhận `__TAURI_INTERNALS__`.
