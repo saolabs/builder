@@ -4,6 +4,7 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const { pathToFileURL } = require('node:url');
 const ConfigManager = require('./config-manager');
+const ContextPackages = require('./context-packages');
 const Compiler = require('./index');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
@@ -12,7 +13,7 @@ const { prerender, staticClientRoutes } = require('./dist-static');
 const { prepareFilePreview } = require('./dist-file');
 const { loadDistEnv, applyDistEnv } = require('./dist-env');
 const { assertNoLiteralUrls } = require('./url-lint');
-const { resolveAppTarget } = require('./apps');
+const { resolveAppTarget, distRouter } = require('./apps');
 
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const serialize = value => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -215,6 +216,8 @@ function viteAliases(projectRoot, sourceConfig, context) {
         '@app': path.resolve(projectRoot, saoView, sharedApp || '_app'),
         '@views': path.resolve(projectRoot, compiled, context),
         ...Object.fromEntries(Object.keys(sourceConfig.contexts).map(name => [`@${name}`, path.resolve(projectRoot, saoView, name)])),
+        // `@import '@saolaui/saola-ui.css'`: the component library stays in its crate (same alias as the Vite plugin)
+        ...Object.fromEntries(ContextPackages.uiLibraries(projectRoot).map(lib => [`@${lib.name}`, lib.views])),
     };
 }
 
@@ -422,7 +425,7 @@ async function run(args = []) {
         if (!targetCfg) throw new Error(`Unknown source context: ${resolved.context}`);
         if (resolved.apiUrl && !targetCfg.apiUrl) targetCfg.apiUrl = resolved.apiUrl;
         if (resolved.target !== 'web' || resolved.mode === 'spa') {
-            targetCfg.router = { mode: 'hash', ...targetCfg.router };
+            targetCfg.router = distRouter(targetCfg.router, resolved.engine);
         }
         const authOpts = {
             ...(targetCfg.auth?.options || {}),

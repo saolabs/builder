@@ -202,6 +202,14 @@ class Compiler {
                 views: {...contextConfig.views, [ns]: path.relative(path.resolve(projectRoot, paths.saoView), sharedViews)},
                 blade: {...contextConfig.blade, [ns]: ns}};
         }
+        // Component libraries compile into every app context as their own namespace, like `_views`.
+        this.uiLibs = this.themeConfig ? [] : ContextPackages.uiLibraries(projectRoot);
+        for (const lib of this.uiLibs) {
+            if (!fs.existsSync(lib.views)) continue;
+            contextConfig = {...contextConfig,
+                views: {...contextConfig.views, [lib.name]: lib.views},
+                blade: {...contextConfig.blade, [lib.name]: lib.name}};
+        }
         
         console.log(`\n🔨 Building context: ${contextName}`);
         
@@ -414,8 +422,9 @@ class Compiler {
         const compiledViewsRelPath = contextConfig.compiled.views;
         const compiledViewsDir = ConfigManager.resolveCompiledPath(projectRoot, paths, compiledViewsRelPath);
         // Shared views always sit under `_views/` and do not count, so adding them never moves a context's own output.
-        const isShared = namespace === ContextPackages.SHARED_VIEWS;
-        const namespaceCount = Object.keys(contextConfig.views || {}).filter(ns => ns !== ContextPackages.SHARED_VIEWS).length;
+        const shared = ns => ns === ContextPackages.SHARED_VIEWS || (this.uiLibs || []).some(lib => lib.name === ns);
+        const isShared = shared(namespace);
+        const namespaceCount = Object.keys(contextConfig.views || {}).filter(ns => !shared(ns)).length;
         const includeNamespaceInPath = isShared || namespaceCount > 1;
         const jsRelativeDir = includeNamespaceInPath 
             ? path.join(namespace, path.dirname(relativePath))
@@ -1005,8 +1014,10 @@ class Compiler {
             if (options.sandbox) args.push('--sandbox');
             if (directives) args.push(`--directives=${directives}`);
 
+            const uiRegistry = this.uiLibs?.[0]?.registry;
             const child = spawn(rust || process.env.SAOLA_PHP_BINARY || 'php', args, {
                 stdio: ['pipe', 'pipe', 'pipe'],
+                env: uiRegistry && !process.env.SAOLA_UI_LIBS ? { ...process.env, SAOLA_UI_LIBS: uiRegistry } : process.env,
                 cwd: this.projectRoot || (rust ? root : path.dirname(phpCompilerPath))
             });
             // setEncoding thay vì data.toString(): toString() giải mã TỪNG CHUNK
@@ -1270,7 +1281,7 @@ class Compiler {
                         if (!entry.name.startsWith('.') && entry.name !== 'node_modules') {
                             walkDir(fullPath);
                         }
-                    } else if (entry.name.endsWith('.sao')) {
+                    } else if (entry.name.endsWith('.sao') && !entry.name.endsWith('.native.sao')) { // x.native.sao: bản native, chỉ native-build đọc
                         files.push(fullPath);
                     }
                 }

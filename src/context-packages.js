@@ -218,8 +218,48 @@ const SHARED_VIEWS = '_views';
 const sharedViewsDir = (config, projectRoot) =>
     path.resolve(projectRoot, config.paths?.saoView || 'resources/saola', config.paths?.sharedViews || SHARED_VIEWS);
 
+// Component libraries (`@use saolaui::…`): Cargo crates with `[package.metadata.saola] ui = "<prefix>"`, used in place.
+// saola-kit writes storage/saola/ui-libraries.json on `saola:build`; a plain `vite`/`sao-compile` refreshes it when Cargo
+// files are newer, so web builds need no extra step. Same format as saola-kit `ui_libs.rs`.
+const UI_REGISTRY = 'storage/saola/ui-libraries.json';
+
+function writeUiRegistry(projectRoot, file) {
+    let meta;
+    try {
+        meta = JSON.parse(require('child_process').execFileSync(process.env.CARGO || 'cargo', ['metadata', '--format-version=1'],
+            { cwd: projectRoot, maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] }));
+    } catch (error) {
+        console.warn(`  ⚠️  UI libraries not resolved (cargo metadata: ${String(error.stderr || error.message).trim().split('\n')[0]})`);
+        return;
+    }
+    const saoConfig = path.join(projectRoot, 'sao.config.json');
+    const renames = (fs.existsSync(saoConfig) && read(saoConfig).ui) || {};
+    const libs = {};
+    for (const pkg of meta.packages || []) {
+        const saola = pkg.metadata?.saola;
+        if (!saola?.ui) continue;
+        const name = Object.keys(renames).find(alias => renames[alias] === pkg.name) || saola.ui;
+        if (libs[name]) throw new Error(`Two UI libraries use the prefix "${name}" (${libs[name].crate}, ${pkg.name}); rename one in sao.config.json "ui"`);
+        libs[name] = { crate: pkg.name, version: pkg.version, root: path.join(path.dirname(pkg.manifest_path), saola.resources || 'resources') };
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(libs, null, 2) + '\n');
+}
+
+/** `[{ name, root, views }]`: `views` holds the library's `.sao`, compiled as namespace `name` (`saolaui.actions.button`). */
+function uiLibraries(projectRoot) {
+    const file = path.join(projectRoot, UI_REGISTRY);
+    if (fs.existsSync(path.join(projectRoot, 'Cargo.toml'))) {
+        const since = fs.existsSync(file) ? fs.statSync(file).mtimeMs : -1;
+        const inputs = ['Cargo.toml', 'Cargo.lock', 'sao.config.json'].map(f => path.join(projectRoot, f));
+        if (inputs.some(f => fs.existsSync(f) && fs.statSync(f).mtimeMs > since)) writeUiRegistry(projectRoot, file);
+    }
+    if (!fs.existsSync(file)) return [];
+    return Object.entries(read(file)).map(([name, lib]) => ({ name, root: lib.root, views: path.join(lib.root, 'sao'), registry: file }));
+}
+
 function watchRoots(config, projectRoot, names) {
-    return [...new Set([sharedViewsDir(config, projectRoot), ...names.flatMap(name => {
+    return [...new Set([sharedViewsDir(config, projectRoot), ...uiLibraries(projectRoot).map(lib => lib.views), ...names.flatMap(name => {
         const ctx = config.contexts?.[name];
         if (!ctx) return [];
         const ctxSource = source(ctx);
@@ -229,4 +269,4 @@ function watchRoots(config, projectRoot, names) {
     })])];
 }
 
-module.exports = { discover, configure, prepare, aliases, watchRoots, files, writeOwned, slash, source, SHARED_VIEWS, sharedViewsDir };
+module.exports = { discover, configure, prepare, aliases, watchRoots, files, writeOwned, slash, source, SHARED_VIEWS, sharedViewsDir, uiLibraries, UI_REGISTRY };

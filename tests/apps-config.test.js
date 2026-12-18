@@ -8,6 +8,7 @@ const {
     resolveTarget,
     resolveAllApps,
     resolveAppTarget,
+    distRouter,
     validateUniqueAppIds,
     initConfig,
     addContext,
@@ -18,6 +19,12 @@ const { runConfigCli } = require('../src/config-cli');
 const ConfigManager = require('../src/config-manager');
 
 describe('Multi-platform and multi-app configuration', () => {
+    it('forces the hash router for Electron, which has no index.html fallback', () => {
+        assert.equal(distRouter({ mode: 'history' }, 'electron').mode, 'hash');
+        assert.equal(distRouter({ mode: 'history' }, 'tauri').mode, 'history');
+        assert.equal(distRouter(undefined, 'tauri').mode, 'hash');
+    });
+
     it('expands ${VAR} and ${VAR:-fallback} templates', () => {
         const env = { API: 'https://api.example.com', EMPTY: '' };
         assert.equal(expandEnvTemplate('${API:-http://127.0.0.1:8000}', env), 'https://api.example.com');

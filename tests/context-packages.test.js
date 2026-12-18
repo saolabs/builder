@@ -270,3 +270,44 @@ test('two contexts sharing an output file do not trip each other\'s stale ledger
     assert.throws(() => Packages.writeOwned(app, [out], new Map([[shared, 'v3']]), root), /customized/);
     assert.equal(fs.readFileSync(shared, 'utf8'), 'hand edit');
 });
+
+test('UI libraries come from cargo metadata and refresh when Cargo files change', () => {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const { uiLibraries } = require('../src/context-packages');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sao-uilib-'));
+    const crate = path.join(root, 'crate');
+    fs.mkdirSync(path.join(crate, 'resources/sao'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'Cargo.toml'), '[package]');
+    const meta = { packages: [
+        { name: 'serde', version: '1.0.0', manifest_path: '/x/Cargo.toml', metadata: null },
+        { name: 'saola-ui', version: '0.1.0', manifest_path: path.join(crate, 'Cargo.toml'), metadata: { saola: { ui: 'saolaui' } } },
+    ] };
+    const cargo = path.join(root, 'cargo.sh');
+    fs.writeFileSync(path.join(root, 'meta.json'), JSON.stringify(meta));
+    fs.writeFileSync(cargo, `#!/bin/sh\ncat "${path.join(root, 'meta.json')}"\n`, { mode: 0o755 });
+    const previous = process.env.CARGO;
+    process.env.CARGO = cargo;
+    try {
+        const [lib] = uiLibraries(root);
+        assert.deepEqual([lib.name, lib.views], ['saolaui', path.join(crate, 'resources/sao')]);
+        fs.writeFileSync(path.join(root, 'sao.config.json'), JSON.stringify({ ui: { kit: 'saola-ui' } }));
+        const later = new Date(Date.now() + 2000);
+        fs.utimesSync(path.join(root, 'sao.config.json'), later, later);
+        assert.equal(uiLibraries(root)[0].name, 'kit');
+        fs.rmSync(path.join(root, 'Cargo.toml'));
+        assert.equal(uiLibraries(root)[0].name, 'kit', 'no Cargo.toml: the recorded registry still serves');
+    } finally {
+        if (previous === undefined) delete process.env.CARGO; else process.env.CARGO = previous;
+    }
+});
+
+test('sao-web and sao-dist resolve @<ui library> in app CSS, like the Vite plugin', () => {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const { viteAliases } = require('../src/dist');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sao-uialias-'));
+    const views = path.join(root, 'crate/resources/sao');
+    fs.mkdirSync(path.join(root, 'storage/saola'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'storage/saola/ui-libraries.json'), JSON.stringify({ saolaui: { crate: 'saola-ui', version: '0.1.0', root: path.join(root, 'crate/resources') } }));
+    const aliases = viteAliases(root, { paths: { saoView: 'resources/saola', compiled: 'build' }, contexts: { web: {} } }, 'web');
+    assert.equal(aliases['@saolaui'], views);
+});

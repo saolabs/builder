@@ -269,7 +269,7 @@ class ConfigManager {
 
             if (entry.isDirectory()) {
                 this.walkDir(fullPath, namespace, files, relativePath);
-            } else if (entry.name.endsWith('.sao')) {
+            } else if (entry.name.endsWith('.sao') && !entry.name.endsWith('.native.sao')) { // x.native.sao: bản native, chỉ native-build đọc
                 files.push({
                     fullPath,
                     relativePath,

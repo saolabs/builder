@@ -21,6 +21,7 @@
 const path = require('path');
 const fs = require('fs');
 const ContextPackages = require('./context-packages');
+const workspaceRoot = root => { try { return require('vite').searchForWorkspaceRoot(root); } catch { return root; } };
 
 function saolaPlugin(options = {}) {
     const {
@@ -94,7 +95,14 @@ function saolaPlugin(options = {}) {
             const cleanDir = path.resolve(rootDir, viteConfig.build?.outDir
                 || path.join(config.paths?.public || 'public/static/saola', context === 'all' ? '' : context));
             if (command === 'build' && context !== 'all') buildOutDir = cleanDir;
-            if (!aliases.length) return command === 'build' && context !== 'all' ? {build: {emptyOutDir: false}} : undefined;
+            // `@import '@saolaui/saola-ui.css'` in the app's CSS: the library stays in its crate, outside the project root.
+            const uiLibs = ContextPackages.uiLibraries(rootDir);
+            const uiConfig = uiLibs.length ? {
+                resolve: {alias: uiLibs.map(lib => ({find: `@${lib.name}`, replacement: lib.views}))},
+                // Setting fs.allow turns off Vite's own workspace root: keep it.
+                server: {fs: {allow: [workspaceRoot(rootDir), ...uiLibs.map(lib => lib.root)]}},
+            } : {};
+            if (!aliases.length) return command === 'build' && context !== 'all' ? {...uiConfig, build: {emptyOutDir: false}} : (uiLibs.length ? uiConfig : undefined);
             if (context === 'all') throw new Error('Build package contexts separately with Vite; use sao-compile all for compilation.');
             const names = context === 'all' ? Object.keys(config.contexts) : [context];
             const css = [...new Set(names.flatMap(name => Object.values(ContextPackages.source(config.contexts[name])?.css || {})).map(file => path.resolve(projectRoot, file)))];
@@ -107,7 +115,8 @@ function saolaPlugin(options = {}) {
             return {
                 base: viteConfig.base ?? `/${path.relative(path.resolve(projectRoot, 'public'), path.join(publicRoot, context)).split(path.sep).join('/')}/`,
                 publicDir: viteConfig.publicDir ?? false,
-                resolve: {alias: aliases},
+                resolve: {alias: [...aliases, ...(uiConfig.resolve?.alias || [])]},
+                ...(uiConfig.server ? {server: uiConfig.server} : {}),
                 build: {outDir, emptyOutDir: false, manifest: viteConfig.build?.manifest ?? 'manifest.json', rollupOptions: {input: inputs, preserveEntrySignatures: viteConfig.build?.rollupOptions?.preserveEntrySignatures ?? 'exports-only'}},
             };
         } },

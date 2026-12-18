@@ -70,7 +70,7 @@ function defaultFolders(config, appName, multiApp, targetName, engine) {
     const prefixBuild = multiApp ? `${buildRoot}/${appName}` : buildRoot;
 
     if (engine === 'swiftui') {
-        const dir = `${prefixPlatform}/ios`;
+        const dir = `${prefixPlatform}/apple`;
         return { platformDir: dir, outDir: `${dir}/generated` };
     }
     if (engine === 'compose') {
@@ -237,6 +237,11 @@ function resolveAllApps(config, env = process.env) {
         }
     }
     return list;
+}
+
+/** Router of a packaged build: `hash` by default. Electron serves `app://…/index.html` with no fallback, so only `hash` works there. */
+function distRouter(router, engine) {
+    return engine === 'electron' ? { ...router, mode: 'hash' } : { mode: 'hash', ...router };
 }
 
 function resolveAppTarget(config, spec, env = process.env) {
@@ -587,6 +592,7 @@ module.exports = {
     resolveTarget,
     resolveAllApps,
     resolveAppTarget,
+    distRouter,
     validateUniqueAppIds,
     initConfig,
     addContext,
